@@ -1,0 +1,71 @@
+export function formatMiles(meters: number | null | undefined): string {
+  if (!meters || meters <= 0) return "0.0 mi";
+  return `${(meters / 1609.344).toFixed(1)} mi`;
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (!seconds || seconds <= 0) return "0m";
+  const totalMin = Math.round(seconds / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+export function formatPace(distanceMeters: number, durationSeconds: number): string | null {
+  if (!distanceMeters || distanceMeters < 200 || !durationSeconds) return null;
+  const miles = distanceMeters / 1609.344;
+  const secPerMile = durationSeconds / miles;
+  if (secPerMile < 180 || secPerMile > 1500) return null;
+  const mins = Math.floor(secPerMile / 60);
+  const secs = Math.round(secPerMile % 60);
+  return `${mins}:${secs.toString().padStart(2, "0")} /mi`;
+}
+
+export function formatSleepHours(seconds: number | null | undefined): string {
+  if (!seconds || seconds <= 0) return "—";
+  return `${(seconds / 3600).toFixed(1)}h`;
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return "Not synced yet";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "Not synced yet";
+  const diffMin = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
+  if (diffMin < 1) return "Synced just now";
+  if (diffMin < 60) return `Synced ${diffMin}m ago`;
+  const hrs = Math.round(diffMin / 60);
+  if (hrs < 24) return `Synced ${hrs}h ago`;
+  return `Synced ${Math.round(hrs / 24)}d ago`;
+}
+
+export function formatShortDate(dateStr: string): string {
+  const clean = dateStr.slice(0, 10);
+  const dt = new Date(`${clean}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return clean;
+  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function formatWeekday(dateStr: string): string {
+  const dt = new Date(`${dateStr.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return dateStr.slice(5);
+  return dt.toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2);
+}
+
+export function shortModelLabel(model: string | null | undefined): string {
+  if (!model) return "";
+  const low = model.toLowerCase();
+  const verMatch = low.match(/(\d+)[.-](\d+)/);
+  const ver = verMatch ? ` ${verMatch[1]}.${verMatch[2]}` : "";
+  if (low.includes("haiku")) return `Fast (Haiku${ver})`;
+  if (low.includes("sonnet")) return `Coach (Sonnet${ver})`;
+  if (low.includes("opus")) return `Opus${ver}`;
+  return model;
+}
+
+export function formatCostUsd(cost: number | null | undefined): string {
+  if (cost == null || cost <= 0) return "";
+  if (cost < 0.001) return "<$0.001";
+  if (cost < 0.1) return `$${cost.toFixed(3)}`;
+  return `$${cost.toFixed(2)}`;
+}
