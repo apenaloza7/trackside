@@ -39,8 +39,9 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
       <div className="empty-state">
         <h3>No workouts queued</h3>
         <p>
-          Ask your AI Coach to build a session. Drafts land here so you can review,
-          adjust the date, and push them to your watch in one tap.
+          Ask your AI Coach to build a session. Drafts land here with a visual step
+          breakdown so you can tweak reps, target zones, paces, or the scheduled date
+          before pushing to your watch.
         </p>
         <button type="button" className="btn-primary" onClick={onGoToCoach}>
           Open Coach

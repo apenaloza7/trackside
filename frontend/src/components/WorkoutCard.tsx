@@ -1,11 +1,22 @@
-import { useState } from "react";
-import { Check, Code2, Send, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Calendar,
+  Check,
+  Code2,
+  Pencil,
+  Save,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   approveWorkout,
   rejectWorkout,
   updateWorkoutDraft,
   type WorkoutItem,
 } from "../api/client";
+import { formatShortDate } from "../utils/format";
+import { WorkoutStepEditor } from "./WorkoutStepEditor";
 
 interface WorkoutCardProps {
   workout: WorkoutItem;
@@ -14,24 +25,85 @@ interface WorkoutCardProps {
 
 export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
   const [name, setName] = useState(workout.name);
+  const [description, setDescription] = useState(workout.description);
   const [scheduledDate, setScheduledDate] = useState(workout.scheduled_date ?? "");
+  const [draftPayload, setDraftPayload] = useState<Record<string, unknown>>(
+    workout.payload
+  );
   const [showJson, setShowJson] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<null | "save" | "push" | "reject">(null);
+  const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(workout.error_message);
 
   const isDraft = workout.status === "draft" || workout.status === "failed";
+  const busy = busyMode !== null;
 
-  async function handleApprove() {
-    setBusy(true);
+  // Keep local state in sync when workout prop updates externally
+  useEffect(() => {
+    if (!editing) {
+      setName(workout.name);
+      setDescription(workout.description);
+      setScheduledDate(workout.scheduled_date ?? "");
+      setDraftPayload(workout.payload);
+    }
+    setError(workout.error_message);
+  }, [workout, editing]);
+
+  const hasChanges = useMemo(() => {
+    const cleanName = name.trim() || workout.name;
+    const cleanDate = scheduledDate.trim() || null;
+    if (cleanName !== workout.name) return true;
+    if (description.trim() !== workout.description.trim()) return true;
+    if (cleanDate !== (workout.scheduled_date ?? null)) return true;
+    return JSON.stringify(draftPayload) !== JSON.stringify(workout.payload);
+  }, [name, description, scheduledDate, draftPayload, workout]);
+
+  function resetDraft() {
+    setName(workout.name);
+    setDescription(workout.description);
+    setScheduledDate(workout.scheduled_date ?? "");
+    setDraftPayload(workout.payload);
+    setEditing(false);
+    setError(null);
+  }
+
+  async function persistEdits(): Promise<WorkoutItem> {
+    const res = await updateWorkoutDraft(workout.id, {
+      name: name.trim() || workout.name,
+      description: description.trim(),
+      scheduled_date: scheduledDate.trim() || null,
+      payload: draftPayload,
+    });
+    onUpdated(res.workout);
+    setName(res.workout.name);
+    setDescription(res.workout.description);
+    setScheduledDate(res.workout.scheduled_date ?? "");
+    setDraftPayload(res.workout.payload);
+    return res.workout;
+  }
+
+  async function handleSave() {
+    setBusyMode("save");
     setError(null);
     try {
-      if (editing && (name !== workout.name || scheduledDate !== (workout.scheduled_date ?? ""))) {
-        const resEdit = await updateWorkoutDraft(workout.id, {
-          name: name.trim() || workout.name,
-          scheduled_date: scheduledDate.trim() || null,
-        });
-        onUpdated(resEdit.workout);
+      await persistEdits();
+      setEditing(false);
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save draft edits.");
+    } finally {
+      setBusyMode(null);
+    }
+  }
+
+  async function handleApprove() {
+    setBusyMode("push");
+    setError(null);
+    try {
+      if (hasChanges) {
+        await persistEdits();
       }
       const res = await approveWorkout(workout.id);
       onUpdated(res.workout);
@@ -39,20 +111,21 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not push workout.");
     } finally {
-      setBusy(false);
+      setBusyMode(null);
     }
   }
 
   async function handleReject() {
-    setBusy(true);
+    setBusyMode("reject");
     setError(null);
     try {
       const res = await rejectWorkout(workout.id);
       onUpdated(res.workout);
+      setEditing(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not discard draft.");
     } finally {
-      setBusy(false);
+      setBusyMode(null);
     }
   }
 
@@ -64,39 +137,112 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
     failed: "Push failed",
   };
 
+  const activeDate = editing ? scheduledDate : workout.scheduled_date ?? "";
+  const shownPayload = editing ? draftPayload : workout.payload;
+
   return (
-    <article className={`workout-card ${isDraft ? "draft" : ""}`}>
+    <article className={`workout-card ${isDraft ? "draft" : ""}${editing ? " editing" : ""}`}>
       <div className="workout-card-head">
-        <h3 className="workout-title">{workout.name}</h3>
+        <h3 className="workout-title">{editing ? name || workout.name : workout.name}</h3>
         <span className={`status-tag ${workout.status}`}>{statusText[workout.status]}</span>
       </div>
 
-      <p className="workout-desc">
-        {workout.description || `Action: ${workout.tool_name}`}
-        {workout.scheduled_date ? ` | Scheduled ${workout.scheduled_date}` : ""}
-        {workout.garmin_id ? ` | Garmin ID ${workout.garmin_id}` : ""}
-      </p>
+      <div className="workout-meta-strip">
+        {activeDate ? (
+          <span className="workout-date-chip">
+            <Calendar size={12} />
+            <span>{formatShortDate(activeDate)}</span>
+            <span className="num muted">({activeDate})</span>
+          </span>
+        ) : (
+          isDraft && (
+            <span className="workout-date-chip unscheduled">
+              <Calendar size={12} />
+              <span>Unscheduled</span>
+            </span>
+          )
+        )}
+
+        {workout.garmin_id && (
+          <span className="workout-meta-pill num">ID {workout.garmin_id}</span>
+        )}
+
+        {hasChanges && editing && (
+          <span className="workout-dirty-pill">Unsaved edits</span>
+        )}
+
+        {justSaved && !editing && (
+          <span className="workout-saved-pill">
+            <Check size={12} />
+            Saved
+          </span>
+        )}
+      </div>
+
+      {!editing && (workout.description || workout.tool_name) && (
+        <p className="workout-desc">
+          {workout.description || `Action: ${workout.tool_name}`}
+        </p>
+      )}
 
       {editing && isDraft && (
         <div className="workout-edit-grid">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Workout title"
-            aria-label="Workout title"
-          />
-          <input
-            type="date"
-            value={scheduledDate}
-            onChange={(e) => setScheduledDate(e.target.value)}
-            aria-label="Scheduled date"
-          />
+          <label className="workout-field">
+            <span className="workout-field-label">Title</span>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Workout title"
+              aria-label="Workout title"
+            />
+          </label>
+
+          <label className="workout-field">
+            <span className="workout-field-label">Description</span>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optional notes or summary"
+              aria-label="Workout description"
+            />
+          </label>
+
+          <div className="workout-field">
+            <span className="workout-field-label">Scheduled date</span>
+            <div className="workout-date-input-row">
+              <input
+                type="date"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                aria-label="Scheduled date"
+              />
+              {scheduledDate && (
+                <button
+                  type="button"
+                  className="btn-icon-clear"
+                  onClick={() => setScheduledDate("")}
+                  aria-label="Clear scheduled date"
+                  title="Clear scheduled date"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
+      <WorkoutStepEditor
+        toolName={workout.tool_name}
+        payload={shownPayload}
+        editing={editing && isDraft}
+        onChangePayload={setDraftPayload}
+      />
+
       {showJson && (
-        <pre className="payload-pre">{JSON.stringify(workout.payload, null, 2)}</pre>
+        <pre className="payload-pre">{JSON.stringify(shownPayload, null, 2)}</pre>
       )}
 
       {error && (
@@ -115,16 +261,43 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
               onClick={handleApprove}
             >
               <Send size={14} />
-              <span>{busy ? "Pushing" : "Push to watch"}</span>
+              <span>{busyMode === "push" ? "Pushing..." : "Push to watch"}</span>
             </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={busy}
-              onClick={() => setEditing((v) => !v)}
-            >
-              {editing ? "Done editing" : "Edit"}
-            </button>
+
+            {editing ? (
+              <>
+                {hasChanges && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busy}
+                    onClick={handleSave}
+                  >
+                    <Save size={14} />
+                    <span>{busyMode === "save" ? "Saving..." : "Save"}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={resetDraft}
+                >
+                  {hasChanges ? "Cancel" : "Done"}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+              >
+                <Pencil size={13} />
+                <span>Edit</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="btn-ghost"
@@ -138,7 +311,10 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
         )}
 
         {workout.status === "pushed" && (
-          <span className="section-meta" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+          <span
+            className="section-meta"
+            style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+          >
             <Check size={14} color="#0F6B5E" />
             Watch pulls on next sync
           </span>
@@ -146,11 +322,11 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
 
         <button
           type="button"
-          className="btn-ghost"
+          className="btn-ghost workout-json-toggle"
           onClick={() => setShowJson((v) => !v)}
         >
-          <Code2 size={14} />
-          <span>{showJson ? "Hide payload" : "Payload"}</span>
+          <Code2 size={13} />
+          <span>{showJson ? "Hide JSON" : "Raw JSON"}</span>
         </button>
       </div>
     </article>

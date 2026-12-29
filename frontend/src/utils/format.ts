@@ -69,3 +69,48 @@ export function formatCostUsd(cost: number | null | undefined): string {
   if (cost < 0.1) return `$${cost.toFixed(3)}`;
   return `$${cost.toFixed(2)}`;
 }
+
+export function formatPaceSeconds(secPerMile: number | null | undefined): string {
+  if (secPerMile == null || !Number.isFinite(secPerMile) || secPerMile <= 0) {
+    return "—";
+  }
+  const rounded = Math.round(secPerMile);
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")} /mi`;
+}
+
+export function formatSplitDuration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const rounded = Math.round(seconds);
+  const h = Math.floor(rounded / 3600);
+  const m = Math.floor((rounded % 3600) / 60);
+  const s = rounded % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  }
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export function formatElevationFeet(meters: number | null | undefined): string {
+  if (meters == null || !Number.isFinite(meters)) return "—";
+  return `${Math.round(meters * 3.28084).toLocaleString()} ft`;
+}
+
+export function formatSportLabel(sportType: string | null | undefined): string {
+  if (!sportType) return "Activity";
+  return sportType
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function formatLongDate(dateStr: string): string {
+  const clean = dateStr.slice(0, 10);
+  const dt = new Date(`${clean}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return clean;
+  return dt.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}

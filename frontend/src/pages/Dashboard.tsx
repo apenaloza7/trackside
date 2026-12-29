@@ -1,4 +1,7 @@
-import type { DailyVolume, DashboardData } from "../api/client";
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import type { Activity, DailyVolume, DashboardData } from "../api/client";
+import { ActivityDetailDrawer } from "../components/ActivityDetailDrawer";
 import {
   formatDuration,
   formatMiles,
@@ -263,6 +266,8 @@ export function Dashboard({
   syncMessage,
   onSync,
 }: DashboardProps) {
+  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
+
   if (loading && !data) {
     return (
       <div className="empty-state">
@@ -360,8 +365,14 @@ export function Dashboard({
             {activities.map((act) => {
               const pace = formatPace(act.distance_m, act.duration_s);
               return (
-                <div className="activity-row" key={act.activity_id}>
-                  <div>
+                <button
+                  type="button"
+                  className="activity-row activity-row-btn"
+                  key={act.activity_id}
+                  onClick={() => setSelectedActivity(act)}
+                  aria-haspopup="dialog"
+                >
+                  <div className="activity-main">
                     <div className="activity-name">{act.name}</div>
                     <div className="activity-date">
                       {formatShortDate(act.date)}
@@ -379,13 +390,23 @@ export function Dashboard({
                         {pace ?? formatDuration(act.duration_s)}
                       </div>
                     </div>
+                    <ChevronRight
+                      size={16}
+                      className="activity-chevron"
+                      aria-hidden="true"
+                    />
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         )}
       </section>
+
+      <ActivityDetailDrawer
+        activity={selectedActivity}
+        onClose={() => setSelectedActivity(null)}
+      />
     </div>
   );
 }

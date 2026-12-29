@@ -1,17 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArchiveRestore,
+  ArrowUp,
+  ChevronDown,
+  MessageSquare,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   clearChatHistory,
+  createChatThread,
+  deleteChatThread,
   fetchChatHistory,
+  fetchChatThreads,
   streamChat,
+  updateChatThread,
   type ChatMessage,
+  type ChatThread,
   type ModelMode,
   type ToolCallTrace,
   type WorkoutItem,
 } from "../api/client";
 import { ModelPill } from "../components/ModelPill";
+import { ThreadDrawer, formatThreadCost } from "../components/ThreadDrawer";
 import { ToolBadge } from "../components/ToolBadge";
 import { WorkoutCard } from "../components/WorkoutCard";
 import { formatCostUsd, shortModelLabel } from "../utils/format";
@@ -20,11 +33,29 @@ interface CoachProps {
   onWorkoutChanged: () => void;
 }
 
+const ACTIVE_THREAD_STORAGE_KEY = "garmindash.active_thread_id";
+
 const STARTER_PROMPTS = [
   "How is my recovery looking today based on sleep and HRV?",
   "Build a 5x1km threshold run for Thursday and schedule it for my watch.",
   "Check how many miles are on my running shoes right now.",
 ];
+
+function readSavedThreadId(): string | null {
+  try {
+    return window.localStorage.getItem(ACTIVE_THREAD_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveThreadId(threadId: string) {
+  try {
+    window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, threadId);
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
 
 function usageTooltip(msg: ChatMessage): string | undefined {
   const u = msg.usage;
@@ -43,6 +74,10 @@ function usageTooltip(msg: ChatMessage): string | undefined {
 export function Coach({ onWorkoutChanged }: CoachProps) {
   const [mode, setMode] = useState<ModelMode>("auto");
   const [hasKey, setHasKey] = useState(true);
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerFocusCreate, setDrawerFocusCreate] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionCost, setSessionCost] = useState(0);
   const [workouts, setWorkouts] = useState<Record<string, WorkoutItem>>({});
@@ -55,24 +90,71 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   const [streamWorkoutIds, setStreamWorkoutIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const historyReqRef = useRef(0);
 
+  const selectThread = useCallback((threadId: string) => {
+    setActiveThreadId(threadId);
+    saveThreadId(threadId);
+  }, []);
+
+  const refreshThreads = useCallback(async (): Promise<ChatThread[]> => {
+    const res = await fetchChatThreads(true);
+    setThreads(res.threads);
+    return res.threads;
+  }, []);
+
+  // Load thread list on mount and restore previously selected thread
   useEffect(() => {
-    fetchChatHistory()
+    let cancelled = false;
+    fetchChatThreads(true)
       .then((res) => {
+        if (cancelled) return;
+        setThreads(res.threads);
+        const saved = readSavedThreadId();
+        const savedMatch = saved ? res.threads.find((t) => t.id === saved) : undefined;
+        const firstActive = res.threads.find((t) => !t.archived) ?? res.threads[0];
+        const chosen = savedMatch?.id ?? firstActive?.id ?? "default";
+        selectThread(chosen);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Could not load threads.");
+        selectThread(readSavedThreadId() || "default");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectThread]);
+
+  // Load chat history whenever the active thread changes
+  useEffect(() => {
+    if (!activeThreadId) return;
+    const reqId = ++historyReqRef.current;
+    setError(null);
+
+    fetchChatHistory(activeThreadId)
+      .then((res) => {
+        if (historyReqRef.current !== reqId) return;
         setHasKey(res.has_anthropic_key);
         setMessages(res.messages);
         setSessionCost(res.session_cost_usd ?? 0);
         setWorkouts(res.workouts);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load chat."));
-  }, []);
+      .catch((err) => {
+        if (historyReqRef.current !== reqId) return;
+        setError(err instanceof Error ? err.message : "Could not load chat.");
+      });
+  }, [activeThreadId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streamText, streamTools, runningTool]);
 
+  const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
+
   async function sendPrompt(text: string) {
     const clean = text.trim();
+    const targetSessionId = activeThreadId ?? "default";
     if (!clean || streaming) return;
 
     setInput("");
@@ -86,7 +168,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
 
     const optimisticUser: ChatMessage = {
       id: Date.now(),
-      session_id: "default",
+      session_id: targetSessionId,
       role: "user",
       content: clean,
       model_used: null,
@@ -97,44 +179,50 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     setMessages((prev) => [...prev, optimisticUser]);
 
     try {
-      await streamChat(clean, mode, (event) => {
-        if (event.type === "meta") {
-          setStreamModel(event.model);
-        } else if (event.type === "delta") {
-          setStreamText((prev) => prev + event.text);
-        } else if (event.type === "tool_start") {
-          setRunningTool(event.name);
-        } else if (event.type === "tool_end") {
-          setRunningTool(null);
-          setStreamTools((prev) => [
-            ...prev,
-            {
-              name: event.name,
-              is_write_draft: event.is_write_draft,
-              summary: event.summary,
-            },
-          ]);
-        } else if (event.type === "workout_draft") {
-          setWorkouts((prev) => ({ ...prev, [event.workout.id]: event.workout }));
-          setStreamWorkoutIds((prev) =>
-            prev.includes(event.workout.id) ? prev : [...prev, event.workout.id]
-          );
-          onWorkoutChanged();
-        } else if (event.type === "done") {
-          setMessages((prev) => [...prev, event.message]);
-          if (typeof event.session_cost_usd === "number") {
-            setSessionCost(event.session_cost_usd);
-          } else if (event.message.cost_usd) {
-            setSessionCost((prev) => prev + (event.message.cost_usd ?? 0));
+      await streamChat(
+        clean,
+        mode,
+        (event) => {
+          if (event.type === "meta") {
+            setStreamModel(event.model);
+          } else if (event.type === "delta") {
+            setStreamText((prev) => prev + event.text);
+          } else if (event.type === "tool_start") {
+            setRunningTool(event.name);
+          } else if (event.type === "tool_end") {
+            setRunningTool(null);
+            setStreamTools((prev) => [
+              ...prev,
+              {
+                name: event.name,
+                is_write_draft: event.is_write_draft,
+                summary: event.summary,
+              },
+            ]);
+          } else if (event.type === "workout_draft") {
+            setWorkouts((prev) => ({ ...prev, [event.workout.id]: event.workout }));
+            setStreamWorkoutIds((prev) =>
+              prev.includes(event.workout.id) ? prev : [...prev, event.workout.id]
+            );
+            onWorkoutChanged();
+          } else if (event.type === "done") {
+            setMessages((prev) => [...prev, event.message]);
+            if (typeof event.session_cost_usd === "number") {
+              setSessionCost(event.session_cost_usd);
+            } else if (event.message.cost_usd) {
+              setSessionCost((prev) => prev + (event.message.cost_usd ?? 0));
+            }
+            setStreamText("");
+            setStreamTools([]);
+            setStreamWorkoutIds([]);
+            setRunningTool(null);
+            void refreshThreads();
+          } else if (event.type === "error") {
+            setError(event.message);
           }
-          setStreamText("");
-          setStreamTools([]);
-          setStreamWorkoutIds([]);
-          setRunningTool(null);
-        } else if (event.type === "error") {
-          setError(event.message);
-        }
-      });
+        },
+        targetSessionId
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Streaming failed.");
     } finally {
@@ -143,10 +231,45 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   }
 
   async function handleClear() {
-    await clearChatHistory();
+    const targetSessionId = activeThreadId ?? "default";
+    await clearChatHistory(targetSessionId);
     setMessages([]);
     setSessionCost(0);
     setError(null);
+    void refreshThreads();
+  }
+
+  async function handleCreateThread(title: string) {
+    const { thread } = await createChatThread(title);
+    await refreshThreads();
+    selectThread(thread.id);
+    setMessages([]);
+    setSessionCost(0);
+    setWorkouts({});
+    setDrawerOpen(false);
+  }
+
+  async function handleRenameThread(threadId: string, title: string) {
+    const { thread } = await updateChatThread(threadId, { title });
+    setThreads((prev) => prev.map((t) => (t.id === threadId ? thread : t)));
+  }
+
+  async function handleArchiveToggle(threadId: string, archived: boolean) {
+    await updateChatThread(threadId, { archived });
+    const updatedList = await refreshThreads();
+    if (archived && threadId === activeThreadId) {
+      const nextActive = updatedList.find((t) => !t.archived) ?? updatedList[0];
+      if (nextActive) selectThread(nextActive.id);
+    }
+  }
+
+  async function handleDeleteThread(threadId: string) {
+    await deleteChatThread(threadId);
+    const updatedList = await refreshThreads();
+    if (threadId === activeThreadId) {
+      const nextActive = updatedList.find((t) => !t.archived) ?? updatedList[0];
+      if (nextActive) selectThread(nextActive.id);
+    }
   }
 
   function handleWorkoutUpdate(updated: WorkoutItem) {
@@ -154,18 +277,51 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     onWorkoutChanged();
   }
 
-  const formattedSessionCost = formatCostUsd(sessionCost);
+  function openDrawer(focusCreate = false) {
+    setDrawerFocusCreate(focusCreate);
+    setDrawerOpen(true);
+    void refreshThreads();
+  }
 
   return (
     <>
-      {messages.length > 0 && (
-        <div className="chat-subbar">
-          <span className="chat-subbar-label">Coach session</span>
-          <span className="chat-session-cost num" title="Estimated API cost for messages in this chat">
-            {formattedSessionCost ? `Est. ${formattedSessionCost}` : "Est. $0.000"}
+      <div className="chat-subbar">
+        <button
+          type="button"
+          className="thread-trigger"
+          disabled={streaming}
+          onClick={() => openDrawer(false)}
+          aria-label="Switch coach thread"
+        >
+          <MessageSquare size={14} className="thread-trigger-icon" />
+          <span className="thread-trigger-title">
+            {activeThread?.title ?? "Daily Check-ins"}
           </span>
+          {activeThread?.archived && (
+            <span className="thread-archived-pill">Archived</span>
+          )}
+          <ChevronDown size={14} className="thread-trigger-caret" />
+        </button>
+
+        <div className="chat-subbar-right">
+          <span
+            className="chat-session-cost num"
+            title="Estimated API cost for messages in this thread"
+          >
+            {formatThreadCost(sessionCost)}
+          </span>
+          <button
+            type="button"
+            className="thread-quick-new"
+            disabled={streaming}
+            onClick={() => openDrawer(true)}
+            aria-label="New coach thread"
+            title="New thread"
+          >
+            <Plus size={14} />
+          </button>
         </div>
-      )}
+      </div>
 
       <div className="chat-scroll">
         {!hasKey && (
@@ -176,11 +332,26 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
           </div>
         )}
 
+        {activeThread?.archived && (
+          <div className="notice-banner thread-archived-banner">
+            <span>This thread is archived.</span>
+            <button
+              type="button"
+              className="btn-ghost thread-mini-btn"
+              disabled={streaming}
+              onClick={() => handleArchiveToggle(activeThread.id, false)}
+            >
+              <ArchiveRestore size={13} />
+              <span>Unarchive</span>
+            </button>
+          </div>
+        )}
+
         {error && <div className="notice-banner signal">{error}</div>}
 
         {messages.length === 0 && !streaming && (
           <div className="empty-state" style={{ textAlign: "left" }}>
-            <h3>Ask your Garmin Coach</h3>
+            <h3>{activeThread?.title ?? "Ask your Garmin Coach"}</h3>
             <p>
               Auto mode routes quick stat checks to Haiku and workout design to
               Sonnet. Any workout created waits for your approval before pushing to
@@ -340,6 +511,20 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
           </button>
         </form>
       </div>
+
+      <ThreadDrawer
+        open={drawerOpen}
+        threads={threads}
+        activeThreadId={activeThreadId ?? "default"}
+        busy={streaming}
+        focusCreate={drawerFocusCreate}
+        onClose={() => setDrawerOpen(false)}
+        onSelect={selectThread}
+        onCreate={handleCreateThread}
+        onRename={handleRenameThread}
+        onArchiveToggle={handleArchiveToggle}
+        onDelete={handleDeleteThread}
+      />
     </>
   );
 }

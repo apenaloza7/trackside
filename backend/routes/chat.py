@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -19,10 +19,83 @@ class ChatRequest(BaseModel):
     session_id: str = "default"
 
 
+class CreateThreadRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+class UpdateThreadRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=80)
+    archived: bool | None = None
+
+
+@router.get("/threads")
+async def list_chat_threads(
+    request: Request,
+    include_archived: bool = False,
+) -> dict[str, Any]:
+    db = request.app.state.db
+    threads = await db.list_chat_threads(include_archived=include_archived)
+    return {"threads": threads}
+
+
+@router.post("/threads")
+async def create_chat_thread(
+    body: CreateThreadRequest,
+    request: Request,
+) -> dict[str, Any]:
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Thread title cannot be empty.")
+    db = request.app.state.db
+    thread = await db.create_chat_thread(title)
+    return {"thread": thread}
+
+
+@router.patch("/threads/{thread_id}")
+async def update_chat_thread(
+    thread_id: str,
+    body: UpdateThreadRequest,
+    request: Request,
+) -> dict[str, Any]:
+    clean_title: str | None = None
+    if body.title is not None:
+        clean_title = body.title.strip()
+        if not clean_title:
+            raise HTTPException(status_code=400, detail="Thread title cannot be empty.")
+    if clean_title is None and body.archived is None:
+        raise HTTPException(status_code=400, detail="Provide title and/or archived.")
+
+    db = request.app.state.db
+    updated = await db.update_chat_thread(
+        thread_id,
+        title=clean_title,
+        archived=body.archived,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return {"thread": updated}
+
+
+@router.delete("/threads/{thread_id}")
+async def delete_chat_thread(
+    thread_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    db = request.app.state.db
+    deleted = await db.delete_chat_thread(thread_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return {"ok": True, "deleted_id": thread_id}
+
+
 @router.get("/history")
 async def get_chat_history(request: Request, session_id: str = "default") -> dict[str, Any]:
     db = request.app.state.db
     settings = request.app.state.settings
+    thread = await db.get_chat_thread(session_id)
+    if thread is None and session_id == "default":
+        thread = await db.ensure_chat_thread("default")
+
     messages = await db.list_chat_messages(session_id=session_id, limit=50)
 
     # Hydrate any referenced workout drafts so inline approval cards persist across reloads
@@ -38,6 +111,7 @@ async def get_chat_history(request: Request, session_id: str = "default") -> dic
 
     return {
         "session_id": session_id,
+        "thread": thread,
         "has_anthropic_key": settings.has_anthropic_key,
         "session_cost_usd": session_cost,
         "messages": messages,
