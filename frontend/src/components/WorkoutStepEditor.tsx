@@ -1,0 +1,597 @@
+import { useEffect, useState } from "react";
+import { Minus, Plus, Repeat } from "lucide-react";
+import {
+  applyRepeatCountEdit,
+  applyStepDurationEdit,
+  applyStepTargetEdit,
+  baseValueToUnitDisplay,
+  formatPaceSec,
+  formatStepDuration,
+  formatSummaryTotals,
+  formatTargetBadge,
+  parsePaceStr,
+  parseWorkoutPayload,
+  unitValueToBase,
+  type DurationUnit,
+  type NormalizedRepeatGroup,
+  type NormalizedStep,
+  type NormalizedTarget,
+  type TargetKind,
+} from "../utils/workoutSteps";
+
+interface WorkoutStepEditorProps {
+  toolName: string;
+  payload: Record<string, unknown>;
+  editing: boolean;
+  onChangePayload: (nextPayload: Record<string, unknown>) => void;
+}
+
+const UNIT_LABELS: Record<DurationUnit, string> = {
+  min: "min",
+  sec: "sec",
+  m: "m",
+  km: "km",
+  mi: "mi",
+  reps: "reps",
+  open: "Open",
+};
+
+const TARGET_LABELS: Record<TargetKind, string> = {
+  none: "No target",
+  hr_zone: "HR Zone",
+  hr_range: "HR bpm",
+  pace_range: "Pace /mi",
+  power_zone: "Power Zone",
+  power_range: "Power W",
+};
+
+interface StepRowProps {
+  step: NormalizedStep;
+  editing: boolean;
+  nested?: boolean;
+  onDurationChange: (
+    stepId: string,
+    durationKind: NormalizedStep["durationKind"],
+    valueBase: number | null
+  ) => void;
+  onTargetChange: (stepId: string, target: NormalizedTarget) => void;
+}
+
+function StepRow({
+  step,
+  editing,
+  nested = false,
+  onDurationChange,
+  onTargetChange,
+}: StepRowProps) {
+  const [unit, setUnit] = useState<DurationUnit>(step.preferredUnit);
+  const [durInput, setDurInput] = useState<string>(
+    baseValueToUnitDisplay(step.durationKind, step.durationValue, step.preferredUnit)
+  );
+  const [hrMinInput, setHrMinInput] = useState<string>(
+    step.target.kind === "hr_range" && step.target.min != null
+      ? String(step.target.min)
+      : "145"
+  );
+  const [hrMaxInput, setHrMaxInput] = useState<string>(
+    step.target.kind === "hr_range" && step.target.max != null
+      ? String(step.target.max)
+      : "165"
+  );
+  const [paceFastInput, setPaceFastInput] = useState<string>(
+    step.target.kind === "pace_range" && step.target.min != null
+      ? formatPaceSec(step.target.min)
+      : "7:30"
+  );
+  const [paceSlowInput, setPaceSlowInput] = useState<string>(
+    step.target.kind === "pace_range" && step.target.max != null
+      ? formatPaceSec(step.target.max)
+      : "8:00"
+  );
+  const [pwrMinInput, setPwrMinInput] = useState<string>(
+    step.target.kind === "power_range" && step.target.min != null
+      ? String(step.target.min)
+      : "180"
+  );
+  const [pwrMaxInput, setPwrMaxInput] = useState<string>(
+    step.target.kind === "power_range" && step.target.max != null
+      ? String(step.target.max)
+      : "220"
+  );
+
+  // Sync local input buffers when external step changes (e.g., cancel edits)
+  useEffect(() => {
+    setUnit(step.preferredUnit);
+    setDurInput(
+      baseValueToUnitDisplay(step.durationKind, step.durationValue, step.preferredUnit)
+    );
+  }, [step.durationKind, step.durationValue, step.preferredUnit]);
+
+  useEffect(() => {
+    if (step.target.kind === "hr_range") {
+      if (step.target.min != null) setHrMinInput(String(step.target.min));
+      if (step.target.max != null) setHrMaxInput(String(step.target.max));
+    } else if (step.target.kind === "pace_range") {
+      if (step.target.min != null) setPaceFastInput(formatPaceSec(step.target.min));
+      if (step.target.max != null) setPaceSlowInput(formatPaceSec(step.target.max));
+    } else if (step.target.kind === "power_range") {
+      if (step.target.min != null) setPwrMinInput(String(step.target.min));
+      if (step.target.max != null) setPwrMaxInput(String(step.target.max));
+    }
+  }, [step.target.kind, step.target.min, step.target.max]);
+
+  const targetBadge = formatTargetBadge(step.target);
+  const durationBadge = formatStepDuration(step.durationKind, step.durationValue);
+  const canEditAny = editing && (step.edit.canEditDuration || step.edit.canEditTarget);
+
+  function commitDuration(nextUnit: DurationUnit, rawStr: string, allowZero = false) {
+    if (nextUnit === "open") {
+      onDurationChange(step.id, "open", null);
+      return;
+    }
+    if (!rawStr.trim()) return;
+    const num = Number(rawStr);
+    if (!Number.isFinite(num)) return;
+    if (allowZero ? num < 0 : num <= 0) return;
+    const { durationKind, valueBase } = unitValueToBase(nextUnit, num);
+    onDurationChange(step.id, durationKind, valueBase);
+  }
+
+  function handleUnitChange(nextUnit: DurationUnit) {
+    setUnit(nextUnit);
+    if (nextUnit === "open") {
+      setDurInput("");
+      onDurationChange(step.id, "open", null);
+      return;
+    }
+    const parsed = Number(durInput);
+    const fallbackNum =
+      Number.isFinite(parsed) && parsed > 0
+        ? parsed
+        : nextUnit === "min"
+          ? 5
+          : nextUnit === "sec"
+            ? 60
+            : nextUnit === "km"
+              ? 1
+              : nextUnit === "mi"
+                ? 1
+                : nextUnit === "reps"
+                  ? 10
+                  : 400;
+    const nextStr = String(fallbackNum);
+    setDurInput(nextStr);
+    commitDuration(nextUnit, nextStr);
+  }
+
+  function handleTargetKindChange(nextKind: TargetKind) {
+    if (nextKind === "none") {
+      onTargetChange(step.id, { kind: "none" });
+    } else if (nextKind === "hr_zone") {
+      onTargetChange(step.id, { kind: "hr_zone", zone: step.target.zone ?? 3 });
+    } else if (nextKind === "hr_range") {
+      const low = Number(hrMinInput) || 145;
+      const high = Math.max(low + 5, Number(hrMaxInput) || 165);
+      setHrMinInput(String(low));
+      setHrMaxInput(String(high));
+      onTargetChange(step.id, { kind: "hr_range", min: low, max: high });
+    } else if (nextKind === "pace_range") {
+      const fast = parsePaceStr(paceFastInput) ?? 450;
+      const slow = Math.max(fast + 15, parsePaceStr(paceSlowInput) ?? 480);
+      setPaceFastInput(formatPaceSec(fast));
+      setPaceSlowInput(formatPaceSec(slow));
+      onTargetChange(step.id, { kind: "pace_range", min: fast, max: slow });
+    } else if (nextKind === "power_zone") {
+      onTargetChange(step.id, { kind: "power_zone", zone: step.target.zone ?? 3 });
+    } else if (nextKind === "power_range") {
+      const low = Number(pwrMinInput) || 180;
+      const high = Math.max(low + 10, Number(pwrMaxInput) || 220);
+      setPwrMinInput(String(low));
+      setPwrMaxInput(String(high));
+      onTargetChange(step.id, { kind: "power_range", min: low, max: high });
+    }
+  }
+
+  function commitHrRange(rawMin: string, rawMax: string) {
+    const low = Number(rawMin);
+    const high = Number(rawMax);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+    if (low >= 60 && high > low && high <= 230) {
+      onTargetChange(step.id, { kind: "hr_range", min: Math.round(low), max: Math.round(high) });
+    }
+  }
+
+  function commitPaceRange(rawFast: string, rawSlow: string) {
+    const fast = parsePaceStr(rawFast);
+    const slow = parsePaceStr(rawSlow);
+    if (fast == null || slow == null) return;
+    onTargetChange(step.id, {
+      kind: "pace_range",
+      min: Math.min(fast, slow),
+      max: Math.max(fast, slow),
+    });
+  }
+
+  function commitPowerRange(rawMin: string, rawMax: string) {
+    const low = Number(rawMin);
+    const high = Number(rawMax);
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+    if (low >= 40 && high > low) {
+      onTargetChange(step.id, { kind: "power_range", min: Math.round(low), max: Math.round(high) });
+    }
+  }
+
+  return (
+    <div className={`step-block step-kind-${step.kind}${nested ? " nested" : ""}`}>
+      <div className="step-main-row">
+        <div className="step-title-col">
+          <span className={`step-kind-pill ${step.kind}`}>{step.label}</span>
+          {step.note && !editing && <span className="step-note">{step.note}</span>}
+        </div>
+        <div className="step-metrics-col">
+          <span className="step-duration-chip num">{durationBadge}</span>
+          {targetBadge && <span className="step-target-chip num">{targetBadge}</span>}
+        </div>
+      </div>
+
+      {canEditAny && (
+        <div className="step-edit-panel">
+          {step.edit.canEditDuration && (
+            <div className="step-edit-row">
+              <span className="step-edit-label">Length</span>
+              <div className="step-edit-controls">
+                {unit !== "open" && (
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step={unit === "km" || unit === "mi" ? "0.1" : "1"}
+                    className="step-input-num num"
+                    value={durInput}
+                    aria-label={`${step.label} duration`}
+                    onChange={(e) => {
+                      setDurInput(e.target.value);
+                      commitDuration(unit, e.target.value, false);
+                    }}
+                    onBlur={() => {
+                      commitDuration(unit, durInput, true);
+                    }}
+                  />
+                )}
+                {step.edit.allowedDurationUnits.length > 1 ? (
+                  <select
+                    className="step-select"
+                    value={unit}
+                    aria-label={`${step.label} unit`}
+                    onChange={(e) => handleUnitChange(e.target.value as DurationUnit)}
+                  >
+                    {step.edit.allowedDurationUnits.map((u) => (
+                      <option key={u} value={u}>
+                        {UNIT_LABELS[u]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="step-unit-fixed">{UNIT_LABELS[unit]}</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {step.edit.canEditTarget && (
+            <div className="step-edit-row">
+              <span className="step-edit-label">Target</span>
+              <div className="step-edit-controls target-controls">
+                {step.edit.allowedTargetKinds.length > 1 && (
+                  <select
+                    className="step-select"
+                    value={step.target.kind}
+                    aria-label={`${step.label} target type`}
+                    onChange={(e) => handleTargetKindChange(e.target.value as TargetKind)}
+                  >
+                    {step.edit.allowedTargetKinds.map((tk) => (
+                      <option key={tk} value={tk}>
+                        {TARGET_LABELS[tk]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {step.target.kind === "hr_zone" && (
+                  <div className="zone-pills" role="group" aria-label="Heart rate zone">
+                    {[1, 2, 3, 4, 5].map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        className={`zone-pill num${step.target.zone === z ? " active" : ""}`}
+                        onClick={() => onTargetChange(step.id, { kind: "hr_zone", zone: z })}
+                      >
+                        Z{z}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {step.target.kind === "power_zone" && (
+                  <div className="zone-pills" role="group" aria-label="Power zone">
+                    {[1, 2, 3, 4, 5, 6, 7].map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        className={`zone-pill num${step.target.zone === z ? " active" : ""}`}
+                        onClick={() => onTargetChange(step.id, { kind: "power_zone", zone: z })}
+                      >
+                        Z{z}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {step.target.kind === "hr_range" && (
+                  <div className="range-inputs">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={60}
+                      max={220}
+                      className="step-input-sm num"
+                      value={hrMinInput}
+                      aria-label="Min HR bpm"
+                      onChange={(e) => {
+                        setHrMinInput(e.target.value);
+                        commitHrRange(e.target.value, hrMaxInput);
+                      }}
+                    />
+                    <span className="range-dash">–</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={65}
+                      max={230}
+                      className="step-input-sm num"
+                      value={hrMaxInput}
+                      aria-label="Max HR bpm"
+                      onChange={(e) => {
+                        setHrMaxInput(e.target.value);
+                        commitHrRange(hrMinInput, e.target.value);
+                      }}
+                    />
+                    <span className="step-unit-fixed">bpm</span>
+                  </div>
+                )}
+
+                {step.target.kind === "pace_range" && (
+                  <div className="range-inputs">
+                    <input
+                      type="text"
+                      inputMode="text"
+                      className="step-input-sm num"
+                      value={paceFastInput}
+                      placeholder="7:20"
+                      aria-label="Fast pace min/mi"
+                      onChange={(e) => {
+                        setPaceFastInput(e.target.value);
+                        commitPaceRange(e.target.value, paceSlowInput);
+                      }}
+                      onBlur={() => {
+                        const parsed = parsePaceStr(paceFastInput);
+                        if (parsed != null) setPaceFastInput(formatPaceSec(parsed));
+                      }}
+                    />
+                    <span className="range-dash">–</span>
+                    <input
+                      type="text"
+                      inputMode="text"
+                      className="step-input-sm num"
+                      value={paceSlowInput}
+                      placeholder="7:45"
+                      aria-label="Slow pace min/mi"
+                      onChange={(e) => {
+                        setPaceSlowInput(e.target.value);
+                        commitPaceRange(paceFastInput, e.target.value);
+                      }}
+                      onBlur={() => {
+                        const parsed = parsePaceStr(paceSlowInput);
+                        if (parsed != null) setPaceSlowInput(formatPaceSec(parsed));
+                      }}
+                    />
+                    <span className="step-unit-fixed">/mi</span>
+                  </div>
+                )}
+
+                {step.target.kind === "power_range" && (
+                  <div className="range-inputs">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={40}
+                      className="step-input-sm num"
+                      value={pwrMinInput}
+                      aria-label="Min watts"
+                      onChange={(e) => {
+                        setPwrMinInput(e.target.value);
+                        commitPowerRange(e.target.value, pwrMaxInput);
+                      }}
+                    />
+                    <span className="range-dash">–</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={50}
+                      className="step-input-sm num"
+                      value={pwrMaxInput}
+                      aria-label="Max watts"
+                      onChange={(e) => {
+                        setPwrMaxInput(e.target.value);
+                        commitPowerRange(pwrMinInput, e.target.value);
+                      }}
+                    />
+                    <span className="step-unit-fixed">W</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface RepeatGroupBlockProps {
+  group: NormalizedRepeatGroup;
+  editing: boolean;
+  onRepeatChange: (groupId: string, reps: number) => void;
+  onDurationChange: StepRowProps["onDurationChange"];
+  onTargetChange: StepRowProps["onTargetChange"];
+}
+
+function RepeatGroupBlock({
+  group,
+  editing,
+  onRepeatChange,
+  onDurationChange,
+  onTargetChange,
+}: RepeatGroupBlockProps) {
+  return (
+    <div className="step-repeat-group">
+      <div className="step-repeat-header">
+        <div className="step-repeat-title">
+          <Repeat size={13} />
+          <span className="repeat-count-badge num">{group.reps}×</span>
+          <span className="repeat-label">Repeat</span>
+        </div>
+
+        {editing && group.canEditReps && (
+          <div className="repeat-stepper" role="group" aria-label="Repeat count">
+            <button
+              type="button"
+              className="stepper-btn"
+              disabled={group.reps <= 1}
+              aria-label="Decrease repeats"
+              onClick={() => onRepeatChange(group.id, Math.max(1, group.reps - 1))}
+            >
+              <Minus size={12} />
+            </button>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={99}
+              className="stepper-input num"
+              value={group.reps}
+              aria-label="Number of repeats"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 1 && v <= 99) {
+                  onRepeatChange(group.id, Math.round(v));
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="stepper-btn"
+              disabled={group.reps >= 99}
+              aria-label="Increase repeats"
+              onClick={() => onRepeatChange(group.id, Math.min(99, group.reps + 1))}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="step-repeat-body">
+        {group.steps.map((child) => (
+          <StepRow
+            key={child.id}
+            step={child}
+            editing={editing}
+            nested
+            onDurationChange={onDurationChange}
+            onTargetChange={onTargetChange}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function WorkoutStepEditor({
+  toolName,
+  payload,
+  editing,
+  onChangePayload,
+}: WorkoutStepEditorProps) {
+  const parsed = parseWorkoutPayload(toolName, payload);
+
+  if (parsed.blocks.length === 0) {
+    return null;
+  }
+
+  const totalChips = formatSummaryTotals(parsed.summary);
+
+  function handleRepeatChange(groupId: string, reps: number) {
+    onChangePayload(applyRepeatCountEdit(toolName, payload, groupId, reps));
+  }
+
+  function handleDurationChange(
+    stepId: string,
+    durationKind: NormalizedStep["durationKind"],
+    valueBase: number | null
+  ) {
+    onChangePayload(
+      applyStepDurationEdit(toolName, payload, stepId, durationKind, valueBase)
+    );
+  }
+
+  function handleTargetChange(stepId: string, target: NormalizedTarget) {
+    onChangePayload(applyStepTargetEdit(toolName, payload, stepId, target));
+  }
+
+  return (
+    <div className="workout-breakdown">
+      <div className="workout-summary-bar">
+        {parsed.sportLabel && (
+          <span className="summary-sport-pill">{parsed.sportLabel}</span>
+        )}
+        <div className="summary-stats num">
+          {totalChips.map((chip, idx) => (
+            <span key={idx} className="summary-stat-item">
+              {chip}
+            </span>
+          ))}
+          {parsed.summary.totalSteps > 0 && (
+            <span className="summary-stat-item muted">
+              {parsed.summary.totalSteps}{" "}
+              {parsed.summary.totalSteps === 1 ? "step" : "steps"}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="workout-steps">
+        {parsed.blocks.map((block) =>
+          block.type === "repeat" ? (
+            <RepeatGroupBlock
+              key={block.id}
+              group={block}
+              editing={editing}
+              onRepeatChange={handleRepeatChange}
+              onDurationChange={handleDurationChange}
+              onTargetChange={handleTargetChange}
+            />
+          ) : (
+            <StepRow
+              key={block.id}
+              step={block}
+              editing={editing}
+              onDurationChange={handleDurationChange}
+              onTargetChange={handleTargetChange}
+            />
+          )
+        )}
+      </div>
+    </div>
+  );
+}

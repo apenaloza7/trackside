@@ -21,6 +21,7 @@ CORE_TOOL_PATTERNS = (
     "get_race_predictions",
     "get_workouts",
     "get_workout_by_id",
+    "upload_workout",
     "create_run_workout",
     "create_run_interval_workout",
     "create_strength_workout",

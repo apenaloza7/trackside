@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from backend.agent.write_gate import approve_and_push_workout
+from backend.agent.write_gate import (
+    approve_and_push_workout,
+    sync_workout_metadata_to_payload,
+)
 
 router = APIRouter(prefix="/api/workouts", tags=["workouts"])
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class WorkoutEditRequest(BaseModel):
@@ -24,6 +30,7 @@ async def list_workouts(request: Request) -> dict[str, Any]:
     return {"workouts": items}
 
 
+@router.patch("/{workout_id}")
 @router.put("/{workout_id}")
 async def edit_workout(
     workout_id: str,
@@ -37,13 +44,50 @@ async def edit_workout(
     if existing["status"] == "pushed":
         raise HTTPException(status_code=400, detail="Pushed workouts cannot be edited.")
 
+    fields_set = body.model_fields_set
+    clean_name = body.name.strip() if isinstance(body.name, str) and body.name.strip() else None
+    clean_desc = body.description.strip() if isinstance(body.description, str) else None
+
+    clear_date = False
+    clean_date: str | None = None
+    if "scheduled_date" in fields_set:
+        raw_date = (body.scheduled_date or "").strip()
+        if not raw_date:
+            clear_date = True
+        else:
+            if not _ISO_DATE_RE.match(raw_date):
+                raise HTTPException(
+                    status_code=422,
+                    detail="scheduled_date must be YYYY-MM-DD.",
+                )
+            clean_date = raw_date
+
+    base_payload = body.payload if body.payload is not None else existing["payload"]
+    synced_payload = sync_workout_metadata_to_payload(
+        existing["tool_name"],
+        base_payload,
+        name=clean_name,
+        description=clean_desc,
+        scheduled_date=clean_date,
+    )
+
     updated = await db.update_workout(
         workout_id,
-        name=body.name,
-        description=body.description,
-        scheduled_date=body.scheduled_date,
-        payload=body.payload,
+        name=clean_name,
+        description=clean_desc,
+        scheduled_date=clean_date,
+        payload=synced_payload,
+        error_message=existing.get("error_message"),
     )
+
+    if clear_date:
+        await db.conn.execute(
+            "UPDATE workouts SET scheduled_date = NULL WHERE id = ?",
+            (workout_id,),
+        )
+        await db.conn.commit()
+        updated = await db.get_workout(workout_id)
+
     return {"workout": updated}
 
 

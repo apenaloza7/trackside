@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.config import settings
 from backend.db import Database
 from backend.mcp_client import GarminMCPClient
-from backend.routes import chat, dashboard, workouts
+from backend.routes import chat, dashboard, system, workouts
 from backend.sync import SyncService
 
 logging.basicConfig(
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.mcp = mcp
     app.state.sync_service = sync_service
+    app.state.started_at = datetime.now(timezone.utc)
 
     # Connect to Garmin MCP in the background so FastAPI boots instantly on Pi
     connect_task: asyncio.Task[bool] | None = None
@@ -55,6 +57,7 @@ app = FastAPI(title="garminDash", lifespan=lifespan)
 app.include_router(dashboard.router)
 app.include_router(chat.router)
 app.include_router(workouts.router)
+app.include_router(system.router)
 
 if (STATIC_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiosqlite
 
@@ -29,6 +30,16 @@ CREATE TABLE IF NOT EXISTS activities (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activities_date ON activities(date DESC);
+
+CREATE TABLE IF NOT EXISTS activity_details (
+    activity_id TEXT PRIMARY KEY,
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    splits_json TEXT NOT NULL DEFAULT '[]',
+    hr_zones_json TEXT NOT NULL DEFAULT '[]',
+    raw_json TEXT NOT NULL DEFAULT '{}',
+    source TEXT NOT NULL DEFAULT 'garmin_mcp',
+    fetched_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS daily_health (
     date TEXT PRIMARY KEY,
@@ -62,6 +73,16 @@ CREATE TABLE IF NOT EXISTS workouts (
 
 CREATE INDEX IF NOT EXISTS idx_workouts_created ON workouts(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS chat_threads (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_threads_updated ON chat_threads(archived ASC, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL DEFAULT 'default',
@@ -87,6 +108,20 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sync_runs_ran ON sync_runs(id DESC);
+
+CREATE TABLE IF NOT EXISTS api_spend_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL DEFAULT 'default',
+    model_used TEXT,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_spend_created ON api_spend_log(created_at DESC);
 """
 
 
@@ -115,6 +150,81 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT DEFAULT '{}'"
             )
+
+        # Backfill chat_threads for any existing chat_messages session IDs
+        cur = await self._conn.execute(
+            """
+            SELECT session_id, MIN(created_at) AS first_at, MAX(created_at) AS last_at
+            FROM chat_messages
+            WHERE session_id NOT IN (SELECT id FROM chat_threads)
+            GROUP BY session_id
+            """
+        )
+        orphan_sessions = await cur.fetchall()
+        now = utc_now_iso()
+        for row in orphan_sessions:
+            sid = row["session_id"]
+            title = "Daily Check-ins" if sid == "default" else f"Thread {sid[:8]}"
+            created_at = row["first_at"] or now
+            updated_at = row["last_at"] or created_at
+            await self._conn.execute(
+                """
+                INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+                VALUES (?, ?, 0, ?, ?)
+                """,
+                (sid, title, created_at, updated_at),
+            )
+
+        # One-time idempotent backfill of append-only API spend log from existing chats
+        cur = await self._conn.execute("SELECT COUNT(*) FROM api_spend_log")
+        spend_row = await cur.fetchone()
+        spend_count = int(spend_row[0]) if spend_row else 0
+        if spend_count == 0:
+            cur = await self._conn.execute(
+                """
+                SELECT session_id, model_used, cost_usd, usage_json, created_at
+                FROM chat_messages
+                WHERE cost_usd > 0
+                ORDER BY id ASC
+                """
+            )
+            prior_rows = await cur.fetchall()
+            for row in prior_rows:
+                try:
+                    usage = json.loads(row["usage_json"] or "{}")
+                    if not isinstance(usage, dict):
+                        usage = {}
+                except json.JSONDecodeError:
+                    usage = {}
+                await self._conn.execute(
+                    """
+                    INSERT INTO api_spend_log (
+                        session_id, model_used, cost_usd,
+                        input_tokens, output_tokens,
+                        cache_read_tokens, cache_creation_tokens,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["session_id"] or "default",
+                        row["model_used"],
+                        round(float(row["cost_usd"] or 0.0), 6),
+                        int(usage.get("input_tokens") or 0),
+                        int(usage.get("output_tokens") or 0),
+                        int(
+                            usage.get("cache_read_input_tokens")
+                            or usage.get("cache_read_tokens")
+                            or 0
+                        ),
+                        int(
+                            usage.get("cache_creation_input_tokens")
+                            or usage.get("cache_creation_tokens")
+                            or 0
+                        ),
+                        row["created_at"],
+                    ),
+                )
+
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -188,6 +298,96 @@ class Database:
         )
         rows = await cur.fetchall()
         return [dict(r) for r in rows]
+
+    async def get_activity(self, activity_id: str) -> dict[str, Any] | None:
+        cur = await self.conn.execute(
+            """
+            SELECT activity_id, date, name, sport_type, distance_m, duration_s,
+                   avg_hr, max_hr, calories, elevation_m, raw_json, updated_at
+            FROM activities
+            WHERE activity_id = ?
+            """,
+            (activity_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            d["raw"] = json.loads(d.pop("raw_json") or "{}")
+        except json.JSONDecodeError:
+            d["raw"] = {}
+        return d
+
+    async def get_activity_details(self, activity_id: str) -> dict[str, Any] | None:
+        cur = await self.conn.execute(
+            """
+            SELECT activity_id, summary_json, splits_json, hr_zones_json,
+                   raw_json, source, fetched_at
+            FROM activity_details
+            WHERE activity_id = ?
+            """,
+            (activity_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        return {
+            "activity_id": d["activity_id"],
+            "summary": json.loads(d["summary_json"] or "{}"),
+            "splits": json.loads(d["splits_json"] or "[]"),
+            "hr_zones": json.loads(d["hr_zones_json"] or "[]"),
+            "raw": json.loads(d["raw_json"] or "{}"),
+            "source": d["source"],
+            "fetched_at": d["fetched_at"],
+        }
+
+    async def upsert_activity_details(
+        self,
+        activity_id: str,
+        *,
+        summary: dict[str, Any],
+        splits: list[dict[str, Any]],
+        hr_zones: list[dict[str, Any]],
+        raw: dict[str, Any],
+        source: str = "garmin_mcp",
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        await self.conn.execute(
+            """
+            INSERT INTO activity_details (
+                activity_id, summary_json, splits_json, hr_zones_json,
+                raw_json, source, fetched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(activity_id) DO UPDATE SET
+                summary_json = excluded.summary_json,
+                splits_json = excluded.splits_json,
+                hr_zones_json = excluded.hr_zones_json,
+                raw_json = excluded.raw_json,
+                source = excluded.source,
+                fetched_at = excluded.fetched_at
+            """,
+            (
+                activity_id,
+                json.dumps(summary, default=str),
+                json.dumps(splits, default=str),
+                json.dumps(hr_zones, default=str),
+                json.dumps(raw, default=str),
+                source,
+                now,
+            ),
+        )
+        await self.conn.commit()
+        return {
+            "activity_id": activity_id,
+            "summary": summary,
+            "splits": splits,
+            "hr_zones": hr_zones,
+            "raw": raw,
+            "source": source,
+            "fetched_at": now,
+        }
 
     # --- Daily Health ---
 
@@ -279,6 +479,17 @@ class Database:
         cur = await self.conn.execute(
             "SELECT * FROM sync_runs ORDER BY id DESC LIMIT ?",
             (limit,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def list_sync_runs_by_trigger(
+        self,
+        trigger: str,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        cur = await self.conn.execute(
+            "SELECT * FROM sync_runs WHERE trigger = ? ORDER BY id DESC LIMIT ?",
+            (trigger, limit),
         )
         return [dict(r) for r in await cur.fetchall()]
 
@@ -383,6 +594,183 @@ class Database:
         await self.conn.commit()
         return await self.get_workout(workout_id)
 
+    # --- Chat Threads ---
+
+    @staticmethod
+    def _format_thread_row(row: Any) -> dict[str, Any]:
+        d = dict(row)
+        d["archived"] = bool(d.get("archived", 0))
+        d["message_count"] = int(d.get("message_count") or 0)
+        d["cost_usd"] = round(float(d.get("cost_usd") or 0.0), 6)
+        raw_preview = d.pop("last_message_content", None)
+        if raw_preview:
+            collapsed = " ".join(str(raw_preview).split())
+            d["last_message_preview"] = (
+                collapsed[:87] + "..." if len(collapsed) > 90 else collapsed
+            )
+        else:
+            d["last_message_preview"] = None
+        return d
+
+    async def get_chat_thread(self, thread_id: str) -> dict[str, Any] | None:
+        cur = await self.conn.execute(
+            """
+            SELECT
+                t.id,
+                t.title,
+                t.archived,
+                t.created_at,
+                t.updated_at,
+                COUNT(m.id) AS message_count,
+                COALESCE(SUM(m.cost_usd), 0.0) AS cost_usd,
+                MAX(m.created_at) AS last_message_at,
+                (
+                    SELECT cm.content
+                    FROM chat_messages cm
+                    WHERE cm.session_id = t.id
+                    ORDER BY cm.id DESC
+                    LIMIT 1
+                ) AS last_message_content
+            FROM chat_threads t
+            LEFT JOIN chat_messages m ON m.session_id = t.id
+            WHERE t.id = ?
+            GROUP BY t.id
+            """,
+            (thread_id,),
+        )
+        row = await cur.fetchone()
+        return self._format_thread_row(row) if row else None
+
+    async def ensure_chat_thread(
+        self,
+        thread_id: str = "default",
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        existing = await self.get_chat_thread(thread_id)
+        if existing is not None:
+            return existing
+        now = utc_now_iso()
+        resolved_title = (
+            title.strip()
+            if title and title.strip()
+            else ("Daily Check-ins" if thread_id == "default" else f"Thread {thread_id[:8]}")
+        )
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+            VALUES (?, ?, 0, ?, ?)
+            """,
+            (thread_id, resolved_title, now, now),
+        )
+        await self.conn.commit()
+        return await self.get_chat_thread(thread_id)  # type: ignore[return-value]
+
+    async def ensure_active_chat_thread(self) -> dict[str, Any]:
+        cur = await self.conn.execute(
+            "SELECT id FROM chat_threads WHERE archived = 0 ORDER BY updated_at DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+        if row is not None:
+            return await self.get_chat_thread(row["id"])  # type: ignore[return-value]
+
+        cur_def = await self.conn.execute(
+            "SELECT 1 FROM chat_threads WHERE id = 'default'"
+        )
+        has_default = (await cur_def.fetchone()) is not None
+        new_id = f"th_{uuid.uuid4().hex[:10]}" if has_default else "default"
+        return await self.create_chat_thread("Daily Check-ins", thread_id=new_id)
+
+    async def list_chat_threads(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
+        await self.ensure_active_chat_thread()
+        where_clause = "" if include_archived else "WHERE t.archived = 0"
+        cur = await self.conn.execute(
+            f"""
+            SELECT
+                t.id,
+                t.title,
+                t.archived,
+                t.created_at,
+                t.updated_at,
+                COUNT(m.id) AS message_count,
+                COALESCE(SUM(m.cost_usd), 0.0) AS cost_usd,
+                MAX(m.created_at) AS last_message_at,
+                (
+                    SELECT cm.content
+                    FROM chat_messages cm
+                    WHERE cm.session_id = t.id
+                    ORDER BY cm.id DESC
+                    LIMIT 1
+                ) AS last_message_content
+            FROM chat_threads t
+            LEFT JOIN chat_messages m ON m.session_id = t.id
+            {where_clause}
+            GROUP BY t.id
+            ORDER BY t.archived ASC, t.updated_at DESC
+            """
+        )
+        return [self._format_thread_row(r) for r in await cur.fetchall()]
+
+    async def create_chat_thread(
+        self,
+        title: str,
+        *,
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_title = title.strip() or "New Thread"
+        tid = thread_id or f"th_{uuid.uuid4().hex[:10]}"
+        now = utc_now_iso()
+        await self.conn.execute(
+            """
+            INSERT INTO chat_threads (id, title, archived, created_at, updated_at)
+            VALUES (?, ?, 0, ?, ?)
+            """,
+            (tid, clean_title, now, now),
+        )
+        await self.conn.commit()
+        return await self.get_chat_thread(tid)  # type: ignore[return-value]
+
+    async def update_chat_thread(
+        self,
+        thread_id: str,
+        *,
+        title: str | None = None,
+        archived: bool | None = None,
+    ) -> dict[str, Any] | None:
+        existing = await self.get_chat_thread(thread_id)
+        if existing is None:
+            return None
+        new_title = title.strip() if title is not None else existing["title"]
+        new_archived = int(bool(archived)) if archived is not None else int(existing["archived"])
+        now = utc_now_iso()
+        await self.conn.execute(
+            """
+            UPDATE chat_threads
+            SET title = ?, archived = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_title, new_archived, now, thread_id),
+        )
+        await self.conn.commit()
+        return await self.get_chat_thread(thread_id)
+
+    async def delete_chat_thread(self, thread_id: str) -> bool:
+        cur = await self.conn.execute(
+            "SELECT 1 FROM chat_threads WHERE id = ?",
+            (thread_id,),
+        )
+        if (await cur.fetchone()) is None:
+            return False
+        await self.conn.execute(
+            "DELETE FROM chat_messages WHERE session_id = ?",
+            (thread_id,),
+        )
+        await self.conn.execute(
+            "DELETE FROM chat_threads WHERE id = ?",
+            (thread_id,),
+        )
+        await self.conn.commit()
+        return True
+
     # --- Chat Messages ---
 
     async def add_chat_message(
@@ -398,6 +786,16 @@ class Database:
         usage: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = utc_now_iso()
+        rounded_cost = round(float(cost_usd or 0.0), 6)
+        usage_dict = usage or {}
+        fallback_title = "Daily Check-ins" if session_id == "default" else f"Thread {session_id[:8]}"
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+            VALUES (?, ?, 0, ?, ?)
+            """,
+            (session_id, fallback_title, now, now),
+        )
         cur = await self.conn.execute(
             """
             INSERT INTO chat_messages (
@@ -412,11 +810,51 @@ class Database:
                 model_used,
                 json.dumps(tool_calls or [], default=str),
                 json.dumps(workout_ids or [], default=str),
-                round(float(cost_usd or 0.0), 6),
-                json.dumps(usage or {}, default=str),
+                rounded_cost,
+                json.dumps(usage_dict, default=str),
                 now,
             ),
         )
+        await self.conn.execute(
+            "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
+            (now, session_id),
+        )
+
+        # Persist spend/token usage to append-only ledger so clearing or deleting threads never erases totals
+        inp_tok = int(usage_dict.get("input_tokens") or 0)
+        out_tok = int(usage_dict.get("output_tokens") or 0)
+        cache_r_tok = int(
+            usage_dict.get("cache_read_input_tokens")
+            or usage_dict.get("cache_read_tokens")
+            or 0
+        )
+        cache_c_tok = int(
+            usage_dict.get("cache_creation_input_tokens")
+            or usage_dict.get("cache_creation_tokens")
+            or 0
+        )
+        if rounded_cost > 0 or (inp_tok + out_tok + cache_r_tok + cache_c_tok) > 0:
+            await self.conn.execute(
+                """
+                INSERT INTO api_spend_log (
+                    session_id, model_used, cost_usd,
+                    input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens,
+                    created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    model_used,
+                    rounded_cost,
+                    inp_tok,
+                    out_tok,
+                    cache_r_tok,
+                    cache_c_tok,
+                    now,
+                ),
+            )
+
         await self.conn.commit()
         return {
             "id": cur.lastrowid,
@@ -426,8 +864,8 @@ class Database:
             "model_used": model_used,
             "tool_calls": tool_calls or [],
             "workout_ids": workout_ids or [],
-            "cost_usd": round(float(cost_usd or 0.0), 6),
-            "usage": usage or {},
+            "cost_usd": rounded_cost,
+            "usage": usage_dict,
             "created_at": now,
         }
 
@@ -467,8 +905,191 @@ class Database:
         return round(float(row[0] if row else 0.0), 6)
 
     async def clear_chat_messages(self, session_id: str = "default") -> None:
+        now = utc_now_iso()
         await self.conn.execute(
             "DELETE FROM chat_messages WHERE session_id = ?",
             (session_id,),
         )
+        await self.conn.execute(
+            "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
+            (now, session_id),
+        )
         await self.conn.commit()
+
+    # --- Append-only Claude API Spend Ledger ---
+
+    async def get_api_spend_summary(
+        self,
+        tz_name: str = "UTC",
+        months_limit: int = 6,
+    ) -> dict[str, Any]:
+        try:
+            tz: Any = ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            tz = timezone.utc
+
+        now_utc = datetime.now(timezone.utc)
+        now_local = now_utc.astimezone(tz)
+        current_month_key = now_local.strftime("%Y-%m")
+        current_month_label = now_local.strftime("%B %Y")
+
+        cutoff_utc = (now_utc - timedelta(days=max(1, months_limit) * 32)).isoformat()
+        cur = await self.conn.execute(
+            """
+            SELECT model_used, cost_usd, input_tokens, output_tokens,
+                   cache_read_tokens, cache_creation_tokens, created_at
+            FROM api_spend_log
+            WHERE created_at >= ?
+            ORDER BY created_at DESC
+            """,
+            (cutoff_utc,),
+        )
+        rows = await cur.fetchall()
+
+        cur_all = await self.conn.execute(
+            """
+            SELECT COUNT(*) AS request_count,
+                   COALESCE(SUM(cost_usd), 0.0) AS cost_usd,
+                   COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens), 0) AS total_tokens
+            FROM api_spend_log
+            """
+        )
+        all_row = await cur_all.fetchone()
+
+        buckets: dict[str, dict[str, Any]] = {}
+        current_models: dict[str, dict[str, Any]] = {}
+
+        for row in rows:
+            raw_ts = str(row["created_at"] or "")
+            try:
+                parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                local_dt = parsed.astimezone(tz)
+            except ValueError:
+                local_dt = now_local
+
+            m_key = local_dt.strftime("%Y-%m")
+            m_label = local_dt.strftime("%b %Y")
+            bucket = buckets.get(m_key)
+            if bucket is None:
+                bucket = {
+                    "month": m_key,
+                    "label": m_label,
+                    "cost_usd": 0.0,
+                    "request_count": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cache_read_tokens": 0,
+                    "cache_creation_tokens": 0,
+                }
+                buckets[m_key] = bucket
+
+            c_usd = float(row["cost_usd"] or 0.0)
+            inp = int(row["input_tokens"] or 0)
+            out = int(row["output_tokens"] or 0)
+            cr = int(row["cache_read_tokens"] or 0)
+            cc = int(row["cache_creation_tokens"] or 0)
+
+            bucket["cost_usd"] += c_usd
+            bucket["request_count"] += 1
+            bucket["input_tokens"] += inp
+            bucket["output_tokens"] += out
+            bucket["cache_read_tokens"] += cr
+            bucket["cache_creation_tokens"] += cc
+
+            if m_key == current_month_key:
+                model_name = str(row["model_used"] or "unknown")
+                mb = current_models.get(model_name)
+                if mb is None:
+                    mb = {
+                        "model": model_name,
+                        "cost_usd": 0.0,
+                        "request_count": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_creation_tokens": 0,
+                    }
+                    current_models[model_name] = mb
+                mb["cost_usd"] += c_usd
+                mb["request_count"] += 1
+                mb["input_tokens"] += inp
+                mb["output_tokens"] += out
+                mb["cache_read_tokens"] += cr
+                mb["cache_creation_tokens"] += cc
+
+        cur_bucket = buckets.get(
+            current_month_key,
+            {
+                "month": current_month_key,
+                "label": current_month_label,
+                "cost_usd": 0.0,
+                "request_count": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+            },
+        )
+        cur_total_tokens = (
+            cur_bucket["input_tokens"]
+            + cur_bucket["output_tokens"]
+            + cur_bucket["cache_read_tokens"]
+            + cur_bucket["cache_creation_tokens"]
+        )
+
+        by_model = sorted(
+            [
+                {
+                    **m,
+                    "cost_usd": round(m["cost_usd"], 6),
+                    "total_tokens": (
+                        m["input_tokens"]
+                        + m["output_tokens"]
+                        + m["cache_read_tokens"]
+                        + m["cache_creation_tokens"]
+                    ),
+                }
+                for m in current_models.values()
+            ],
+            key=lambda x: (-x["cost_usd"], -x["request_count"]),
+        )
+
+        previous_months = [
+            {
+                "month": b["month"],
+                "label": b["label"],
+                "cost_usd": round(b["cost_usd"], 6),
+                "request_count": b["request_count"],
+                "total_tokens": (
+                    b["input_tokens"]
+                    + b["output_tokens"]
+                    + b["cache_read_tokens"]
+                    + b["cache_creation_tokens"]
+                ),
+            }
+            for k, b in sorted(buckets.items(), key=lambda kv: kv[0], reverse=True)
+            if k < current_month_key
+        ][: max(0, months_limit - 1)]
+
+        return {
+            "current_month": {
+                "month": current_month_key,
+                "label": current_month_label,
+                "cost_usd": round(cur_bucket["cost_usd"], 6),
+                "request_count": cur_bucket["request_count"],
+                "input_tokens": cur_bucket["input_tokens"],
+                "output_tokens": cur_bucket["output_tokens"],
+                "cache_read_tokens": cur_bucket["cache_read_tokens"],
+                "cache_creation_tokens": cur_bucket["cache_creation_tokens"],
+                "total_tokens": cur_total_tokens,
+                "by_model": by_model,
+            },
+            "previous_months": previous_months,
+            "all_time": {
+                "cost_usd": round(float(all_row["cost_usd"] if all_row else 0.0), 6),
+                "request_count": int(all_row["request_count"] if all_row else 0),
+                "total_tokens": int(all_row["total_tokens"] if all_row else 0),
+            },
+        }
