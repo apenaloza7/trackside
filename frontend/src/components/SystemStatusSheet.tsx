@@ -157,11 +157,42 @@ export function SystemStatusSheet({
 
   useEffect(() => {
     if (!open) return;
+
+    const scrollY = window.scrollY;
+    const htmlStyle = document.documentElement.style;
+    const bodyStyle = document.body.style;
+    const prevHtmlOverscroll = htmlStyle.overscrollBehavior;
+    const prevPosition = bodyStyle.position;
+    const prevTop = bodyStyle.top;
+    const prevLeft = bodyStyle.left;
+    const prevRight = bodyStyle.right;
+    const prevWidth = bodyStyle.width;
+    const prevOverflow = bodyStyle.overflow;
+
+    htmlStyle.overscrollBehavior = "none";
+    bodyStyle.position = "fixed";
+    bodyStyle.top = `-${scrollY}px`;
+    bodyStyle.left = "0";
+    bodyStyle.right = "0";
+    bodyStyle.width = "100%";
+    bodyStyle.overflow = "hidden";
+
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+
+    return () => {
+      htmlStyle.overscrollBehavior = prevHtmlOverscroll;
+      bodyStyle.position = prevPosition;
+      bodyStyle.top = prevTop;
+      bodyStyle.left = prevLeft;
+      bodyStyle.right = prevRight;
+      bodyStyle.width = prevWidth;
+      bodyStyle.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      window.scrollTo(0, scrollY);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -376,9 +407,15 @@ export function SystemStatusSheet({
                       </span>
                     </div>
                     <div className="ops-kv-cell">
-                      <span className="ops-kv-label">OAuth1 / OAuth2</span>
+                      <span className="ops-kv-label">
+                        {!garmin.oauth1_present && !garmin.oauth2_present && garmin.has_tokens
+                          ? "Token File"
+                          : "OAuth1 / OAuth2"}
+                      </span>
                       <span className="ops-kv-val num">
-                        {garmin.oauth1_present ? "✓" : "✗"} / {garmin.oauth2_present ? "✓" : "✗"}
+                        {!garmin.oauth1_present && !garmin.oauth2_present && garmin.has_tokens
+                          ? "✓ Present"
+                          : `${garmin.oauth1_present ? "✓" : "✗"} / ${garmin.oauth2_present ? "✓" : "✗"}`}
                       </span>
                     </div>
                     <div className="ops-kv-cell">
