@@ -3,15 +3,16 @@
 const path = require("path");
 
 const PYTHON = path.join(__dirname, ".venv", "bin", "python");
+const UVICORN = path.join(__dirname, ".venv", "bin", "uvicorn");
 
 module.exports = {
   apps: [
     {
       name: "garmin-web",
       cwd: __dirname,
-      script: "-m",
-      args: "uvicorn backend.main:app --host 127.0.0.1 --port 8081",
-      interpreter: PYTHON,
+      script: UVICORN,
+      args: "backend.main:app --host 127.0.0.1 --port 8081",
+      interpreter: "none",
       exec_mode: "fork",
       instances: 1,
       autorestart: true,
