@@ -78,6 +78,7 @@ class GarminMCPClient:
     ) -> None:
         cmd, args = self._resolve_server_command()
         env = os.environ.copy()
+        env.pop("ANTHROPIC_API_KEY", None)
         env["GARMINTOKENS"] = str(self.settings.garmin_tokens_dir)
         env["TZ"] = self.settings.tz
 
