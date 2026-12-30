@@ -1,0 +1,312 @@
+/* ==========================================================================
+   Coach Memory & Running Digest Bottom Sheet
+   Scoped to .memory-sheet-panel to refine mobile layout, touch targets,
+   and typography without affecting other sheets or controls.
+   ========================================================================== */
+
+.memory-sheet-panel .sheet-title-group > svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.memory-sheet-panel .sheet-header .btn-icon {
+  width: 38px;
+  height: 38px;
+}
+
+.memory-sheet-panel .sheet-subheader {
+  padding: 10px var(--space-4);
+}
+
+/* Single-line, balanced segmented tabs (never wraps even on 320px iPhone SE) */
+.memory-sheet-panel .memory-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+  gap: 4px;
+}
+
+.memory-sheet-panel .memory-tabs button {
+  min-height: 38px;
+  min-width: 0;
+  padding: 6px 12px;
+  gap: 6px;
+  white-space: nowrap;
+  line-height: 1.2;
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.memory-sheet-panel .memory-tabs button svg {
+  flex-shrink: 0;
+}
+
+.memory-sheet-panel .memory-tab-badge {
+  padding: 2px 7px;
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+.memory-sheet-panel .sheet-body {
+  gap: 14px;
+}
+
+.memory-sheet-panel .memory-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Notes Tab — Helper Copy, Proportional Editor & Actions */
+.memory-sheet-panel .memory-help {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.memory-sheet-panel .memory-editor {
+  width: 100%;
+  min-height: 220px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  font-family: var(--font-sans);
+  font-size: var(--text-input); /* 16px: prevents iOS Safari auto-zoom on focus */
+  line-height: 1.55;
+  color: var(--ink-primary);
+  resize: vertical;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.memory-sheet-panel .memory-editor:focus {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
+}
+
+[data-theme="dark"] .memory-sheet-panel .memory-editor {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+[data-theme="dark"] .memory-sheet-panel .memory-editor:focus {
+  background: var(--bg-subtle);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.memory-sheet-panel .memory-editor.over-limit {
+  border-color: var(--status-danger);
+}
+
+.memory-sheet-panel .memory-editor.over-limit:focus {
+  border-color: var(--status-danger);
+  box-shadow: 0 0 0 3px var(--status-danger-soft);
+}
+
+.memory-sheet-panel .memory-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: -6px;
+  padding: 0 2px;
+  font-size: var(--text-micro);
+  color: var(--ink-tertiary);
+}
+
+.memory-sheet-panel .memory-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.memory-sheet-panel .memory-actions-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Comfortable mobile touch targets (38–40px) */
+.memory-sheet-panel .memory-actions-row .btn,
+.memory-sheet-panel .digest-footer-row .btn {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 16px;
+  font-size: var(--text-caption);
+  gap: 6px;
+}
+
+.memory-sheet-panel .disclosure-toggle {
+  min-height: 38px;
+  padding: 6px 2px;
+}
+
+.memory-sheet-panel .memory-history-box {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.memory-sheet-panel .memory-rev-row {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.memory-sheet-panel .memory-rev-row .btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  flex-shrink: 0;
+}
+
+/* Digest Tab — Single-Row 3-Column Stat Strip */
+.memory-sheet-panel .digest-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.memory-sheet-panel .digest-stat-chip {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.memory-sheet-panel .digest-stat-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.memory-sheet-panel .digest-stat-val {
+  font-size: var(--text-title-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.memory-sheet-panel .digest-stat-val.is-synced {
+  color: var(--status-ok);
+}
+
+.memory-sheet-panel .digest-stat-val.is-pending {
+  color: var(--ink-secondary);
+}
+
+/* Digest Markdown Card */
+.memory-sheet-panel .digest-preview-card {
+  padding: var(--space-4);
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.memory-sheet-panel .digest-preview-card h2 {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-title-sm);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+}
+
+.memory-sheet-panel .digest-preview-card h3 {
+  margin: 14px 0 6px;
+  font-size: var(--text-micro);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--accent);
+}
+
+.memory-sheet-panel .digest-preview-card ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.memory-sheet-panel .digest-preview-card li {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--ink-primary);
+  margin: 5px 0;
+}
+
+/* Digest Footer — Refresh Action & Subtle Context Footprint */
+.memory-sheet-panel .digest-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.memory-sheet-panel .digest-context-note {
+  font-size: var(--text-micro);
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+}
+
+/* Keep 3-column stat strip on a single row even on compact phones */
+@media (max-width: 420px) {
+  .memory-sheet-panel .digest-stats-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .memory-sheet-panel .digest-stat-chip {
+    padding: 9px 10px;
+  }
+}
+
+/* Slightly taller touch targets on touch screens */
+@media (pointer: coarse) {
+  .memory-sheet-panel .sheet-header .btn-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .memory-sheet-panel .memory-tabs button {
+    min-height: 40px;
+  }
+
+  .memory-sheet-panel .memory-actions-row .btn,
+  .memory-sheet-panel .digest-footer-row .btn {
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .memory-sheet-panel .memory-editor {
+    font-size: var(--text-input);
+  }
+}

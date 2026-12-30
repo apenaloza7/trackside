@@ -91,43 +91,45 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-group">
-          <span className="brand-mark">Trackside</span>
-          <span className="sync-stamp">
-            {formatRelativeTime(dashboard?.last_sync?.ran_at)}
-          </span>
-        </div>
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={toggleTheme}
-            aria-label={
-              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-            title={theme === "dark" ? "Light mode" : "Dark mode"}
-          >
-            {theme === "dark" ? (
-              <Sun size={16} strokeWidth={1.75} />
-            ) : (
-              <Moon size={16} strokeWidth={1.75} />
-            )}
-          </button>
-          <button
-            type="button"
-            className={`btn-status ${statusOpen ? "open" : ""}`}
-            onClick={() => setStatusOpen((v) => !v)}
-            aria-expanded={statusOpen}
-            aria-label="Open System Status"
-            title="System Status"
-          >
-            <span className={`status-dot ${derivedHealth}`} aria-hidden="true" />
-            <span className="status-btn-label">Status</span>
-          </button>
-          <SyncButton syncing={syncing} onSync={handleSync} />
-        </div>
-      </header>
+      {tab !== "coach" && (
+        <header className="topbar">
+          <div className="brand-group">
+            <span className="brand-mark">Trackside</span>
+            <span className="sync-stamp">
+              {formatRelativeTime(dashboard?.last_sync?.ran_at)}
+            </span>
+          </div>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={toggleTheme}
+              aria-label={
+                theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+              }
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+            >
+              {theme === "dark" ? (
+                <Sun size={16} strokeWidth={1.75} />
+              ) : (
+                <Moon size={16} strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              className={`btn-status ${statusOpen ? "open" : ""}`}
+              onClick={() => setStatusOpen((v) => !v)}
+              aria-expanded={statusOpen}
+              aria-label="Open System Status"
+              title="System Status"
+            >
+              <span className={`status-dot ${derivedHealth}`} aria-hidden="true" />
+              <span className="status-btn-label">Status</span>
+            </button>
+            <SyncButton syncing={syncing} onSync={handleSync} />
+          </div>
+        </header>
+      )}
 
       <main className={`main-content ${tab === "coach" ? "chat-layout" : ""}`}>
         {tab === "today" && (
@@ -140,7 +142,15 @@ export function App() {
             onSync={handleSync}
           />
         )}
-        {tab === "coach" && <Coach onWorkoutChanged={loadDashboard} />}
+        {tab === "coach" && (
+          <Coach
+            onWorkoutChanged={loadDashboard}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onOpenStatus={() => setStatusOpen(true)}
+            systemHealth={derivedHealth}
+          />
+        )}
         {tab === "workouts" && (
           <Workouts
             onGoToCoach={() => setTab("coach")}

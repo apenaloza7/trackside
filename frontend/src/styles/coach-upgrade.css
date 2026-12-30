@@ -1,0 +1,1155 @@
+/* ==========================================================================
+   Trackside Coach iPhone UX & Layout Upgrade
+   Loaded after index.css — uses existing Trackside design tokens for both
+   Light and Dark themes.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Single Unified Sticky Coach Header (56px + safe-area, zero ghosting)
+   -------------------------------------------------------------------------- */
+
+.chat-subbar {
+  position: sticky;
+  top: 0;
+  z-index: 26;
+  min-height: calc(56px + env(safe-area-inset-top));
+  padding: calc(8px + env(safe-area-inset-top)) var(--space-4) 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  background: var(--bg-canvas);
+  background: color-mix(in srgb, var(--bg-canvas) 95%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chat-subbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.chat-subbar .thread-trigger {
+  position: relative;
+  max-width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  gap: 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: var(--text-body);
+  font-weight: 600;
+  box-shadow: var(--shadow-control);
+}
+
+.chat-subbar .thread-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+.chat-subbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chat-subbar .memory-trigger-btn {
+  position: relative;
+  height: 38px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: var(--text-caption);
+  box-shadow: var(--shadow-control);
+}
+
+.chat-subbar .memory-trigger-btn::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+/* Keep "Memory" label ALWAYS visible on all iPhone widths */
+.chat-subbar .memory-trigger-btn span:not(.memory-dot) {
+  display: inline;
+}
+
+.chat-subbar .coach-header-icon {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  box-shadow: var(--shadow-control);
+}
+
+.chat-subbar .coach-header-icon::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+.chat-subbar .coach-header-icon.open {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+/* Overflow dropdown popover */
+.coach-overflow-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.coach-overflow-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 236px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: coach-pop-down 140ms var(--ease-out);
+}
+
+@keyframes coach-pop-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.coach-menu-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 10px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--ink-tertiary);
+}
+
+.coach-menu-spend {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.coach-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
+}
+
+.coach-menu-item {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: var(--text-body);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.coach-menu-item:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.coach-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.coach-menu-item.danger {
+  color: var(--status-danger);
+}
+
+.coach-menu-item.danger:hover:not(:disabled) {
+  background: var(--status-danger-soft);
+}
+
+.coach-menu-icon-slot {
+  width: 15px;
+  height: 15px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.coach-menu-confirm {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--status-danger-soft);
+  border: 1px solid var(--status-danger-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coach-menu-confirm-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--status-danger);
+}
+
+.coach-menu-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --------------------------------------------------------------------------
+   2. Fix Dead Bottom Void & Stream Spacing
+   -------------------------------------------------------------------------- */
+
+.main-content.chat-layout {
+  padding: 0;
+}
+
+.chat-scroll {
+  flex: 1;
+  padding: var(--space-4) var(--space-4)
+    calc(var(--nav-h) + 128px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* --------------------------------------------------------------------------
+   3. Calm Borderless Editorial Empty State
+   -------------------------------------------------------------------------- */
+
+.coach-empty {
+  padding: var(--space-6) 2px var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.coach-empty-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  display: inline-grid;
+  place-items: center;
+}
+
+.coach-empty-title {
+  margin: 0;
+  font-size: var(--text-title-lg);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.025em;
+  color: var(--ink-primary);
+}
+
+.coach-empty-sub {
+  margin: 0;
+  font-size: var(--text-title-sm);
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  max-width: 38ch;
+}
+
+.coach-prompt-list {
+  width: 100%;
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coach-prompt-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.coach-prompt-card:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--bg-surface);
+}
+
+.coach-prompt-card:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.coach-prompt-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.coach-prompt-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--accent);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.coach-prompt-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+.coach-prompt-arrow {
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   4. Editorial Full-Width Coach Messages & User Pills
+   -------------------------------------------------------------------------- */
+
+.chat-turn {
+  gap: 10px;
+}
+
+.msg-bubble.user {
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: 20px 20px 6px 20px;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  background: var(--accent-solid);
+  color: var(--ink-on-accent);
+  box-shadow: var(--shadow-control);
+}
+
+.msg-bubble.assistant {
+  max-width: 100%;
+  width: 100%;
+  padding: 2px 2px 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--ink-primary);
+}
+
+.msg-bubble.assistant .md-body p {
+  margin: 0 0 10px;
+}
+
+.msg-bubble.assistant .md-body h1,
+.msg-bubble.assistant .md-body h2,
+.msg-bubble.assistant .md-body h3,
+.msg-bubble.assistant .md-body h4 {
+  margin: 16px 0 6px;
+  font-size: 1rem;
+}
+
+.msg-bubble.assistant .md-body pre,
+.msg-bubble.assistant .md-body table {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+/* Subtle footer action row (Copy + Model & Cost) */
+.msg-footer-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-micro);
+  color: var(--ink-tertiary);
+}
+
+.msg-footer-row.streaming {
+  justify-content: flex-end;
+}
+
+.msg-copy-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-tertiary);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.msg-copy-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.msg-copy-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.msg-copy-btn.copied {
+  color: var(--accent);
+}
+
+.msg-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--ink-tertiary);
+}
+
+.msg-meta-sep {
+  opacity: 0.6;
+}
+
+/* --------------------------------------------------------------------------
+   5. Lightweight Inline Tool Chip & Animated Thinking Indicator
+   -------------------------------------------------------------------------- */
+
+.tool-disclosure {
+  display: inline-block;
+  max-width: 100%;
+  margin-bottom: 10px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-subtle) 58%, transparent);
+  font-size: var(--text-caption);
+  line-height: 1.3;
+}
+
+.tool-disclosure[open] {
+  display: block;
+  border-radius: 12px;
+  padding: 7px 11px;
+  background: var(--bg-surface);
+}
+
+.tool-disclosure.memory-update {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.tool-disclosure summary,
+.tool-summary-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+  font-size: var(--text-caption);
+}
+
+.tool-disclosure summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.tool-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-disclosure .tool-icon {
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+}
+
+.tool-disclosure.memory-update .tool-icon,
+.tool-disclosure.memory-update summary,
+.tool-disclosure.memory-update .tool-summary-static {
+  color: var(--accent);
+}
+
+.tool-disclosure .tool-chevron {
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) ease;
+}
+
+.tool-disclosure[open] .tool-chevron {
+  transform: rotate(90deg);
+}
+
+.tool-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: tool-dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tool-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.tool-disclosure ul {
+  margin: 7px 0 2px;
+  padding: 7px 0 0 16px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
+.tool-disclosure li {
+  margin: 3px 0;
+  font-size: var(--text-micro);
+  font-family: var(--font-sans);
+}
+
+.tool-item-name {
+  font-family: var(--font-mono);
+  color: var(--ink-primary);
+}
+
+.tool-item-summary {
+  color: var(--ink-secondary);
+}
+
+/* Streaming 3-dot pulse indicator */
+.coach-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  color: var(--ink-secondary);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.thinking-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  animation: thinking-pulse 1.2s ease-in-out infinite;
+}
+
+.thinking-dots span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.thinking-dots span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes thinking-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.82);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   6. Bottom Gradient Scrim, Scroll-to-Bottom Pill & 1-Row Floating Composer
+   -------------------------------------------------------------------------- */
+
+.coach-bottom-scrim {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--nav-h) + 116px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg-canvas) 66%, transparent);
+  pointer-events: none;
+  z-index: 12;
+}
+
+.scroll-bottom-btn {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(
+    var(--nav-h) + var(--space-4) + 10px + 84px + 12px +
+      env(safe-area-inset-bottom)
+  );
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--bg-float);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-md);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 18;
+  animation: coach-pop-up 140ms var(--ease-out);
+  transition:
+    bottom var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.scroll-bottom-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.scroll-bottom-btn:hover {
+  background: var(--bg-surface);
+}
+
+.scroll-bottom-btn:active {
+  transform: translateX(-50%) scale(0.95);
+}
+
+/* Native iOS ChatGPT / Claude / Gemini 2-tier Composer Capsule */
+.chat-composer {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--nav-h) + var(--space-4) + 10px + env(safe-area-inset-bottom));
+  width: min(calc(var(--shell-max) - var(--space-8)), calc(100% - var(--space-8)));
+  padding: 0;
+  border-radius: 24px;
+  background: var(--bg-float);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  cursor: text;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.chat-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md);
+}
+
+.chat-composer .composer-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.chat-composer .composer-input {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 144px;
+  padding: 12px 16px 4px;
+  border: none;
+  border-radius: 24px 24px 0 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  resize: none;
+  overflow-y: hidden;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--ink-primary);
+}
+
+.chat-composer .composer-input:focus,
+.chat-composer .composer-input:focus-visible {
+  outline: none;
+  border: none;
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 8px 8px;
+}
+
+.composer-toolbar-left {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-plus-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.composer-plus-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.composer-plus-btn:hover:not(:disabled),
+.composer-plus-btn.open {
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+  color: var(--ink-primary);
+}
+
+.composer-plus-btn.open svg {
+  transform: rotate(45deg);
+}
+
+.composer-plus-btn svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.composer-plus-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-quick-menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  width: min(272px, calc(100vw - 32px));
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: coach-pop-up 140ms var(--ease-out);
+}
+
+.composer-quick-item {
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.composer-quick-item:hover {
+  background: var(--bg-subtle);
+}
+
+.composer-quick-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  color: var(--accent);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.composer-quick-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-quick-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.composer-quick-desc {
+  font-size: var(--text-micro);
+  line-height: 1.3;
+  color: var(--ink-secondary);
+}
+
+.chat-composer .btn-send {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.chat-composer .btn-send::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.chat-composer .btn-send:disabled {
+  background: var(--bg-subtle);
+  color: var(--ink-tertiary);
+  opacity: 0.7;
+}
+
+.chat-composer .btn-send.btn-stop {
+  background: var(--ink-primary);
+  color: var(--bg-surface);
+  opacity: 1;
+}
+
+.chat-composer .btn-send.btn-stop:hover {
+  opacity: 0.88;
+}
+
+/* --------------------------------------------------------------------------
+   7. Compact Model Mode Popover Picker (Inside Composer Toolbar)
+   -------------------------------------------------------------------------- */
+
+.model-picker {
+  position: static;
+  flex-shrink: 0;
+}
+
+.model-trigger {
+  position: relative;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.model-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -5px -2px;
+}
+
+.model-trigger:hover:not(:disabled),
+.model-trigger.open {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--ink-primary);
+}
+
+.model-trigger.telemetry {
+  background: var(--telemetry-soft);
+  border-color: var(--telemetry-border);
+  color: var(--telemetry);
+}
+
+.model-trigger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.model-trigger-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.model-trigger.telemetry .model-trigger-icon {
+  color: var(--telemetry);
+}
+
+.model-trigger-caret {
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) ease;
+}
+
+.model-trigger.telemetry .model-trigger-caret {
+  color: var(--telemetry);
+}
+
+.model-trigger.open .model-trigger-caret {
+  transform: rotate(180deg);
+}
+
+.model-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: min(284px, calc(100vw - 32px));
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: coach-pop-up 140ms var(--ease-out);
+}
+
+.model-popover.align-left {
+  left: 0;
+  right: auto;
+}
+
+.model-popover.align-right {
+  right: 0;
+  left: auto;
+}
+
+@keyframes coach-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.model-option {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.model-option:hover {
+  background: var(--bg-subtle);
+}
+
+.model-option.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.model-option.active.telemetry {
+  background: var(--telemetry-soft);
+  border-color: var(--telemetry-border);
+}
+
+.model-option-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.model-option.active .model-option-icon {
+  background: var(--bg-surface);
+  color: var(--accent);
+}
+
+.model-option.telemetry .model-option-icon {
+  color: var(--telemetry);
+}
+
+.model-option.active.telemetry .model-option-icon {
+  background: var(--bg-surface);
+  color: var(--telemetry);
+}
+
+.model-option-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.model-option-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.model-option.active.telemetry .model-option-title {
+  color: var(--telemetry);
+}
+
+.model-option-desc {
+  font-size: var(--text-micro);
+  line-height: 1.3;
+  color: var(--ink-secondary);
+}
+
+.model-option-check {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.model-option.active.telemetry .model-option-check {
+  color: var(--telemetry);
+}
+
+/* --------------------------------------------------------------------------
+   8. Small-iPhone Refinements & Reduced Motion
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 420px) {
+  .chat-subbar {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+
+  .chat-subbar .memory-trigger-btn {
+    padding: 0 10px;
+  }
+
+  /* Explicitly override index.css max-width:420px hiding rule */
+  .chat-subbar .memory-trigger-btn span:not(.memory-dot) {
+    display: inline;
+  }
+}
+
+@media (max-width: 360px) {
+  .chat-subbar .thread-trigger {
+    height: 36px;
+    padding: 0 10px;
+    font-size: var(--text-caption);
+  }
+
+  .chat-subbar .memory-trigger-btn {
+    height: 36px;
+    padding: 0 9px;
+  }
+
+  .chat-subbar .coach-header-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .model-trigger {
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-overflow-menu,
+  .composer-quick-menu,
+  .model-popover,
+  .scroll-bottom-btn,
+  .tool-pulse-dot,
+  .thinking-dots span {
+    animation: none;
+  }
+}

@@ -148,7 +148,9 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
     <article className="workout-card">
       <div className="workout-card-head">
         <h3 className="workout-title">{editing ? name || workout.name : workout.name}</h3>
-        <span className={`pill ${statusInfo.tone}`.trim()}>{statusInfo.label}</span>
+        <span className={`pill workout-status-pill ${statusInfo.tone}`.trim()}>
+          {statusInfo.label}
+        </span>
       </div>
 
       <div className="workout-meta-strip">
@@ -244,107 +246,127 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
       )}
 
       {error && (
-        <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+        <div className="notice-banner danger workout-error-banner">
           <span>{error}</span>
         </div>
       )}
 
-      <div className="workout-actions">
-        {isDraft && (
-          <>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={busy}
-              onClick={handleApprove}
-            >
-              <Send size={14} strokeWidth={1.75} />
-              <span>{busyMode === "push" ? "Pushing..." : "Push to watch"}</span>
-            </button>
-
-            {editing ? (
-              <>
-                {hasChanges && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={busy}
-                    onClick={handleSave}
-                  >
-                    <Save size={14} strokeWidth={1.75} />
-                    <span>{busyMode === "save" ? "Saving..." : "Save"}</span>
-                  </button>
-                )}
+      {isDraft ? (
+        confirmDiscard ? (
+          <div className="workout-actions">
+            <div className="workout-discard-bar" role="region" aria-label="Confirm discard">
+              <span className="workout-discard-prompt">Discard this draft?</span>
+              <div className="workout-discard-actions">
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={busy}
-                  onClick={resetDraft}
-                >
-                  {hasChanges ? "Cancel" : "Done"}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDiscard(false);
-                  setEditing(true);
-                }}
-              >
-                <Pencil size={14} strokeWidth={1.75} />
-                <span>Edit</span>
-              </button>
-            )}
-
-            {confirmDiscard ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={busy}
-                  onClick={handleReject}
-                >
-                  {busyMode === "reject" ? "Discarding..." : "Confirm discard"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-secondary workout-action-btn workout-discard-cancel"
                   disabled={busy}
                   onClick={() => setConfirmDiscard(false)}
                 >
                   Cancel
                 </button>
-              </>
-            ) : (
+                <button
+                  type="button"
+                  className="btn btn-danger workout-action-btn workout-discard-confirm"
+                  disabled={busy}
+                  onClick={handleReject}
+                >
+                  {busyMode === "reject" ? "Discarding..." : "Confirm discard"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            className={`workout-actions workout-actions-draft${editing ? " is-editing" : ""}`}
+          >
+            <button
+              type="button"
+              className="btn btn-primary workout-primary-cta"
+              disabled={busy}
+              onClick={handleApprove}
+            >
+              <Send size={15} strokeWidth={2} />
+              <span>{busyMode === "push" ? "Pushing..." : "Push to watch"}</span>
+            </button>
+
+            <div className="workout-secondary-bar">
+              <div className="workout-secondary-left">
+                {editing ? (
+                  <>
+                    {hasChanges && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary workout-action-btn"
+                        disabled={busy}
+                        onClick={handleSave}
+                      >
+                        <Save size={14} strokeWidth={1.75} />
+                        <span>{busyMode === "save" ? "Saving..." : "Save"}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost workout-action-btn"
+                      disabled={busy}
+                      onClick={resetDraft}
+                    >
+                      {hasChanges ? "Cancel" : "Done"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary workout-action-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      setEditing(true);
+                    }}
+                  >
+                    <Pencil size={14} strokeWidth={1.75} />
+                    <span>Edit</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost workout-action-btn workout-discard-btn"
+                  disabled={busy}
+                  onClick={() => setConfirmDiscard(true)}
+                >
+                  <Trash2 size={14} strokeWidth={1.75} />
+                  <span>Discard</span>
+                </button>
+              </div>
+
               <button
                 type="button"
-                className="btn btn-danger-ghost btn-sm"
-                disabled={busy}
-                onClick={() => setConfirmDiscard(true)}
+                className={`btn-icon btn-icon-ghost workout-json-btn${showJson ? " active" : ""}`}
+                onClick={() => setShowJson((v) => !v)}
+                aria-expanded={showJson}
+                aria-label={showJson ? "Hide raw JSON" : "Inspect raw JSON"}
+                title={showJson ? "Hide JSON" : "Inspect JSON"}
               >
-                <Trash2 size={14} strokeWidth={1.75} />
-                <span>Discard</span>
+                <Code2 size={16} strokeWidth={1.75} />
               </button>
-            )}
-          </>
-        )}
-
-        <div className="workout-actions-spacer">
+            </div>
+          </div>
+        )
+      ) : (
+        <div className="workout-actions workout-actions-readonly">
           <button
             type="button"
-            className="btn-icon btn-icon-ghost"
+            className={`btn btn-ghost workout-inspect-btn${showJson ? " active" : ""}`}
             onClick={() => setShowJson((v) => !v)}
             aria-expanded={showJson}
             aria-label={showJson ? "Hide raw JSON" : "Inspect raw JSON"}
-            title={showJson ? "Hide JSON" : "Inspect JSON"}
           >
-            <Code2 size={16} strokeWidth={1.75} />
+            <Code2 size={15} strokeWidth={1.75} />
+            <span>{showJson ? "Hide payload" : "Inspect payload"}</span>
           </button>
         </div>
-      </div>
+      )}
     </article>
   );
 }

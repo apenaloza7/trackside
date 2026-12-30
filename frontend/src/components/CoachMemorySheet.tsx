@@ -36,6 +36,13 @@ function sourceMeta(source: string): { label: string; tone: string } {
   return { label: source, tone: "" };
 }
 
+function formatDigestMarkdown(markdown: string): string {
+  return markdown
+    .replace(/\s*\(Auto-Computed from Local Garmin SQLite\)/i, "")
+    .replace(/\s*\[id:[^\]]+\]/g, "")
+    .replace(/\bin local SQLite\b/gi, "locally");
+}
+
 export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
   const [tab, setTab] = useState<MemoryTab>("memory");
   const [data, setData] = useState<CoachMemoryResponse | null>(null);
@@ -107,7 +114,7 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
         digest: prev?.digest,
       }));
       setDraft(updated.content);
-      setNotice("Saved to coach_memory.md");
+      setNotice("Coach memory saved");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save memory.");
     } finally {
@@ -144,7 +151,7 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
       }}
     >
       <div
-        className="sheet-panel"
+        className="sheet-panel memory-sheet-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Coach Memory and Running Digest"
@@ -176,27 +183,39 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
         </header>
 
         <div className="sheet-subheader">
-          <div className="segmented block" role="tablist" aria-label="Memory view">
+          <div
+            className="segmented block memory-tabs"
+            role="tablist"
+            aria-label="Memory view"
+          >
             <button
               type="button"
+              id="memory-tab-notes"
               role="tab"
               aria-selected={tab === "memory"}
+              aria-controls="memory-panel-notes"
               className={tab === "memory" ? "active" : ""}
               onClick={() => setTab("memory")}
             >
               <BookOpen size={14} strokeWidth={1.75} />
-              <span>Memory</span>
+              <span>Notes</span>
             </button>
             <button
               type="button"
+              id="memory-tab-digest"
               role="tab"
               aria-selected={tab === "digest"}
+              aria-controls="memory-panel-digest"
               className={tab === "digest" ? "active" : ""}
               onClick={() => setTab("digest")}
             >
               <Activity size={14} strokeWidth={1.75} />
-              <span>Running digest</span>
-              {digest && <span className="pill ok num">{digest.run_count}</span>}
+              <span>Digest</span>
+              {digest && (
+                <span className="pill ok num memory-tab-badge">
+                  {digest.run_count}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -216,10 +235,15 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
           {loading && !data ? (
             <div className="sheet-loading">Loading coach memory...</div>
           ) : tab === "memory" ? (
-            <>
+            <div
+              id="memory-panel-notes"
+              role="tabpanel"
+              aria-labelledby="memory-tab-notes"
+              className="memory-tabpanel"
+            >
               <p className="memory-help">
-                Persistent notes shared across every coaching thread. Edit goals,
-                paces, or niggles here, or mention them in chat for automatic updates.
+                Shared across every coaching thread. Edit goals, paces, or niggles
+                here, or mention them in chat to update automatically.
               </p>
 
               <textarea
@@ -227,14 +251,14 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 spellCheck={false}
-                placeholder="# Athlete & Coach Memory"
-                aria-label="Coach memory markdown"
+                placeholder="# Goals, target paces, and training notes"
+                aria-label="Coach memory notes"
               />
 
               <div className="memory-editor-meta">
                 <span className={`num ${overLimit ? "text-danger" : ""}`}>
-                  {draft.length.toLocaleString()} / {maxChars.toLocaleString()} chars (~
-                  {approxTokens} tok)
+                  {draft.length.toLocaleString()} / {maxChars.toLocaleString()} chars · ~
+                  {approxTokens.toLocaleString()} tokens
                 </span>
                 {isDirty && <span className="memory-unsaved-tag">Unsaved changes</span>}
               </div>
@@ -247,7 +271,7 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
                     disabled={!isDirty || overLimit || saving}
                     onClick={handleSave}
                   >
-                    <Check size={14} strokeWidth={1.75} />
+                    <Check size={15} strokeWidth={2} />
                     <span>{saving ? "Saving..." : "Save"}</span>
                   </button>
                   {isDirty && (
@@ -339,9 +363,14 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
                   )}
                 </div>
               )}
-            </>
+            </div>
           ) : (
-            <>
+            <div
+              id="memory-panel-digest"
+              role="tabpanel"
+              aria-labelledby="memory-tab-digest"
+              className="memory-tabpanel"
+            >
               <div className="digest-stats-strip">
                 <div className="digest-stat-chip">
                   <span className="digest-stat-label">Window</span>
@@ -356,14 +385,12 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
                   </span>
                 </div>
                 <div className="digest-stat-chip">
-                  <span className="digest-stat-label">Cached size</span>
-                  <span className="digest-stat-val num">
-                    ~{digest?.estimated_tokens ?? 0} tok
-                  </span>
-                </div>
-                <div className="digest-stat-chip">
                   <span className="digest-stat-label">Predictions</span>
-                  <span className="digest-stat-val">
+                  <span
+                    className={`digest-stat-val ${
+                      digest?.has_race_predictions ? "is-synced" : "is-pending"
+                    }`}
+                  >
                     {digest?.has_race_predictions ? "Synced" : "Pending"}
                   </span>
                 </div>
@@ -372,14 +399,14 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
               <div className="digest-preview-card md-body">
                 {digest?.markdown ? (
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {digest.markdown}
+                    {formatDigestMarkdown(digest.markdown)}
                   </ReactMarkdown>
                 ) : (
                   <p>No running digest computed yet. Run a Garmin sync first.</p>
                 )}
               </div>
 
-              <div className="memory-actions-row">
+              <div className="digest-footer-row">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -389,8 +416,13 @@ export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
                   <RefreshCw size={14} strokeWidth={1.75} className={loading ? "spin" : ""} />
                   <span>Refresh</span>
                 </button>
+                {digest && (
+                  <span className="digest-context-note num">
+                    Context footprint: ~{digest.estimated_tokens.toLocaleString()} tokens
+                  </span>
+                )}
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>

@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArchiveRestore,
+  ArrowDown,
   ArrowUp,
   BookOpen,
+  Check,
   ChevronDown,
+  ChevronRight,
+  Copy,
+  Footprints,
+  HeartPulse,
   MessageSquare,
+  Moon,
+  MoreHorizontal,
   Plus,
   RotateCcw,
+  Sparkles,
+  Square,
+  Sun,
+  Timer,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -20,6 +33,7 @@ import {
   updateChatThread,
   type ChatMessage,
   type ChatThread,
+  type HealthLevel,
   type ModelMode,
   type ToolCallTrace,
   type WorkoutItem,
@@ -30,17 +44,31 @@ import { ThreadDrawer, formatThreadCost } from "../components/ThreadDrawer";
 import { ToolBadge } from "../components/ToolBadge";
 import { WorkoutCard } from "../components/WorkoutCard";
 import { formatCostUsd, shortModelLabel } from "../utils/format";
+import type { Theme } from "../utils/theme";
 
 interface CoachProps {
   onWorkoutChanged: () => void;
+  theme: Theme;
+  onToggleTheme: () => void;
+  onOpenStatus: () => void;
+  systemHealth: HealthLevel | "muted";
 }
 
 const ACTIVE_THREAD_STORAGE_KEY = "garmindash.active_thread_id";
 
 const STARTER_PROMPTS = [
-  "How is my recovery looking today based on sleep and HRV?",
-  "Build a 5x1km threshold run for Thursday and schedule it for my watch.",
-  "Check how many miles are on my running shoes right now.",
+  {
+    text: "How is my recovery looking today based on sleep and HRV?",
+    Icon: HeartPulse,
+  },
+  {
+    text: "Build a 5x1km threshold run for Thursday and schedule it for my watch.",
+    Icon: Timer,
+  },
+  {
+    text: "Check how many miles are on my running shoes right now.",
+    Icon: Footprints,
+  },
 ];
 
 function readSavedThreadId(): string | null {
@@ -73,7 +101,39 @@ function usageTooltip(msg: ChatMessage): string | undefined {
   return parts.join(" | ");
 }
 
-export function Coach({ onWorkoutChanged }: CoachProps) {
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to textarea copy fallback
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    area.style.pointerEvents = "none";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function Coach({
+  onWorkoutChanged,
+  theme,
+  onToggleTheme,
+  onOpenStatus,
+  systemHealth,
+}: CoachProps) {
   const [mode, setMode] = useState<ModelMode>("auto");
   const [hasKey, setHasKey] = useState(true);
   const [threads, setThreads] = useState<ChatThread[]>([]);
@@ -82,6 +142,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   const [drawerFocusCreate, setDrawerFocusCreate] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryUpdatedBadge, setMemoryUpdatedBadge] = useState<string | null>(null);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionCost, setSessionCost] = useState(0);
@@ -94,12 +155,30 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   const [runningTool, setRunningTool] = useState<string | null>(null);
   const [streamWorkoutIds, setStreamWorkoutIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [composerHeight, setComposerHeight] = useState(84);
+
   const endRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const quickMenuRef = useRef<HTMLDivElement>(null);
+  const overflowRef = useRef<HTMLDivElement>(null);
   const historyReqRef = useRef(0);
+  const jumpToBottomRef = useRef(false);
+  const forceSmoothScrollRef = useRef(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const streamTextRef = useRef("");
+  const streamModelRef = useRef<string | null>(null);
+  const streamToolsRef = useRef<ToolCallTrace[]>([]);
+  const streamWorkoutIdsRef = useRef<string[]>([]);
 
   const selectThread = useCallback((threadId: string) => {
     setActiveThreadId(threadId);
     setConfirmClear(false);
+    setOverflowOpen(false);
     saveThreadId(threadId);
   }, []);
 
@@ -141,7 +220,14 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
       .then((res) => {
         if (historyReqRef.current !== reqId) return;
         setHasKey(res.has_anthropic_key);
-        setMessages(res.messages);
+        if (res.messages.length === 0) {
+          jumpToBottomRef.current = false;
+          setMessages([]);
+          window.scrollTo(0, 0);
+        } else {
+          jumpToBottomRef.current = true;
+          setMessages(res.messages);
+        }
         setSessionCost(res.session_cost_usd ?? 0);
         setWorkouts(res.workouts);
       })
@@ -151,11 +237,152 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
       });
   }, [activeThreadId]);
 
+  // Auto-grow full-width composer textarea cleanly up to 144px (~6 lines)
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamText, streamTools, runningTool]);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(el.scrollHeight, 144);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 144 ? "auto" : "hidden";
+  }, [input]);
+
+  // Track live composer height so scroll-to-bottom pill rides cleanly above it
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight;
+      if (h > 0) setComposerHeight(Math.round(h));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Close composer "+" quick actions menu on outside click or Escape
+  useEffect(() => {
+    if (!quickMenuOpen) return;
+
+    function handlePointerDown(e: PointerEvent) {
+      if (quickMenuRef.current && !quickMenuRef.current.contains(e.target as Node)) {
+        setQuickMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setQuickMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [quickMenuOpen]);
+
+  // Smart scroll management (never scrolls empty state under header)
+  useEffect(() => {
+    if (messages.length === 0 && !streaming) return;
+
+    if (jumpToBottomRef.current) {
+      jumpToBottomRef.current = false;
+      endRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+
+    if (forceSmoothScrollRef.current) {
+      forceSmoothScrollRef.current = false;
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+
+    const doc = document.documentElement;
+    const distanceFromBottom = doc.scrollHeight - (window.scrollY + window.innerHeight);
+    if (distanceFromBottom < 260) {
+      endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, streamText, streamTools, runningTool, streaming]);
+
+  // Track scroll position for floating scroll-to-bottom button
+  useEffect(() => {
+    function updateScrollButton() {
+      if (messages.length === 0 && !streaming) {
+        setShowScrollBottom(false);
+        return;
+      }
+      const doc = document.documentElement;
+      const distanceFromBottom = doc.scrollHeight - (window.scrollY + window.innerHeight);
+      setShowScrollBottom(distanceFromBottom > 160);
+    }
+
+    updateScrollButton();
+    window.addEventListener("scroll", updateScrollButton, { passive: true });
+    window.addEventListener("resize", updateScrollButton, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", updateScrollButton);
+      window.removeEventListener("resize", updateScrollButton);
+    };
+  }, [messages.length, streaming, streamText]);
+
+  // Close overflow menu on outside click or Escape
+  useEffect(() => {
+    if (!overflowOpen) return;
+
+    function handlePointerDown(e: PointerEvent) {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+        setConfirmClear(false);
+      }
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOverflowOpen(false);
+        setConfirmClear(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [overflowOpen]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? null;
+
+  function focusComposerAtEnd() {
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  }
+
+  function insertPromptDraft(draft: string) {
+    setQuickMenuOpen(false);
+    setInput(draft);
+    focusComposerAtEnd();
+  }
+
+  function handleStopStreaming() {
+    abortRef.current?.abort();
+  }
 
   async function sendPrompt(text: string) {
     const clean = text.trim();
@@ -165,12 +392,24 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     setInput("");
     setError(null);
     setConfirmClear(false);
+    setOverflowOpen(false);
+    setQuickMenuOpen(false);
     setStreaming(true);
     setStreamText("");
     setStreamModel(null);
     setStreamTools([]);
     setRunningTool(null);
     setStreamWorkoutIds([]);
+
+    streamTextRef.current = "";
+    streamModelRef.current = null;
+    streamToolsRef.current = [];
+    streamWorkoutIdsRef.current = [];
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    forceSmoothScrollRef.current = true;
 
     const optimisticUser: ChatMessage = {
       id: Date.now(),
@@ -190,25 +429,32 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         mode,
         (event) => {
           if (event.type === "meta") {
+            streamModelRef.current = event.model;
             setStreamModel(event.model);
           } else if (event.type === "delta") {
+            streamTextRef.current += event.text;
             setStreamText((prev) => prev + event.text);
           } else if (event.type === "tool_start") {
             setRunningTool(event.name);
           } else if (event.type === "tool_end") {
             setRunningTool(null);
-            setStreamTools((prev) => [
-              ...prev,
-              {
-                name: event.name,
-                is_write_draft: event.is_write_draft,
-                summary: event.summary,
-              },
-            ]);
+            const trace: ToolCallTrace = {
+              name: event.name,
+              is_write_draft: event.is_write_draft,
+              summary: event.summary,
+            };
+            streamToolsRef.current = [...streamToolsRef.current, trace];
+            setStreamTools((prev) => [...prev, trace]);
           } else if (event.type === "memory_updated") {
             setMemoryUpdatedBadge(event.section);
           } else if (event.type === "workout_draft") {
             setWorkouts((prev) => ({ ...prev, [event.workout.id]: event.workout }));
+            if (!streamWorkoutIdsRef.current.includes(event.workout.id)) {
+              streamWorkoutIdsRef.current = [
+                ...streamWorkoutIdsRef.current,
+                event.workout.id,
+              ];
+            }
             setStreamWorkoutIds((prev) =>
               prev.includes(event.workout.id) ? prev : [...prev, event.workout.id]
             );
@@ -220,6 +466,9 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
             } else if (event.message.cost_usd) {
               setSessionCost((prev) => prev + (event.message.cost_usd ?? 0));
             }
+            streamTextRef.current = "";
+            streamToolsRef.current = [];
+            streamWorkoutIdsRef.current = [];
             setStreamText("");
             setStreamTools([]);
             setStreamWorkoutIds([]);
@@ -229,23 +478,58 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
             setError(event.message);
           }
         },
-        targetSessionId
+        targetSessionId,
+        controller.signal
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Streaming failed.");
+      if (err instanceof DOMException && err.name === "AbortError") {
+        // User tapped Stop — preserve any partial streamed content cleanly
+        if (streamTextRef.current.trim() || streamWorkoutIdsRef.current.length > 0) {
+          const partialMsg: ChatMessage = {
+            id: Date.now() + 1,
+            session_id: targetSessionId,
+            role: "assistant",
+            content: streamTextRef.current,
+            model_used: streamModelRef.current,
+            tool_calls: streamToolsRef.current,
+            workout_ids: streamWorkoutIdsRef.current,
+            created_at: new Date().toISOString(),
+          };
+          setMessages((prev) => [...prev, partialMsg]);
+        }
+        streamTextRef.current = "";
+        streamToolsRef.current = [];
+        streamWorkoutIdsRef.current = [];
+        setStreamText("");
+        setStreamTools([]);
+        setStreamWorkoutIds([]);
+        setRunningTool(null);
+      } else {
+        setError(err instanceof Error ? err.message : "Streaming failed.");
+      }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setStreaming(false);
     }
   }
 
-  async function handleClear() {
-    const targetSessionId = activeThreadId ?? "default";
-    await clearChatHistory(targetSessionId);
-    setMessages([]);
-    setSessionCost(0);
-    setConfirmClear(false);
-    setError(null);
+  async function handleClearThread(threadId: string) {
+    await clearChatHistory(threadId);
+    if (threadId === (activeThreadId ?? "default")) {
+      setMessages([]);
+      setSessionCost(0);
+      setConfirmClear(false);
+      setOverflowOpen(false);
+      setError(null);
+      window.scrollTo(0, 0);
+    }
     void refreshThreads();
+  }
+
+  async function handleClear() {
+    await handleClearThread(activeThreadId ?? "default");
   }
 
   async function handleCreateThread(title: string) {
@@ -256,6 +540,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     setSessionCost(0);
     setWorkouts({});
     setDrawerOpen(false);
+    window.scrollTo(0, 0);
   }
 
   async function handleRenameThread(threadId: string, title: string) {
@@ -287,43 +572,62 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   }
 
   function openDrawer(focusCreate = false) {
+    setOverflowOpen(false);
+    setConfirmClear(false);
     setDrawerFocusCreate(focusCreate);
     setDrawerOpen(true);
     void refreshThreads();
   }
 
+  async function handleCopyMessage(msgId: number, content: string) {
+    const ok = await copyTextToClipboard(content);
+    if (!ok) return;
+    setCopiedMsgId(msgId);
+    if (copyTimerRef.current) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+    }, 1800);
+  }
+
+  const hasOverflowTopSection = sessionCost > 0 || messages.length > 0;
+
   return (
     <>
-      <div className="chat-subbar">
-        <button
-          type="button"
-          className="thread-trigger"
-          disabled={streaming}
-          onClick={() => openDrawer(false)}
-          aria-label="Switch coach thread"
-        >
-          <MessageSquare size={14} strokeWidth={1.75} className="thread-trigger-icon" />
-          <span className="thread-trigger-title">
-            {activeThread?.title ?? "Daily Check-ins"}
-          </span>
-          {activeThread?.archived && <span className="pill">Archived</span>}
-          <ChevronDown size={14} strokeWidth={1.75} className="thread-trigger-caret" />
-        </button>
+      <header className="chat-subbar">
+        <div className="chat-subbar-left">
+          <button
+            type="button"
+            className="thread-trigger"
+            disabled={streaming}
+            onClick={() => openDrawer(false)}
+            aria-label="Switch coach thread"
+          >
+            <MessageSquare
+              size={15}
+              strokeWidth={1.85}
+              className="thread-trigger-icon"
+            />
+            <span className="thread-trigger-title">
+              {activeThread?.title ?? "Daily Check-ins"}
+            </span>
+            {activeThread?.archived && <span className="pill">Archived</span>}
+            <ChevronDown
+              size={14}
+              strokeWidth={1.85}
+              className="thread-trigger-caret"
+            />
+          </button>
+        </div>
 
         <div className="chat-subbar-right">
-          {sessionCost > 0 && (
-            <span
-              className="chat-session-cost num"
-              title="Estimated API cost for messages in this thread"
-            >
-              {formatThreadCost(sessionCost)}
-            </span>
-          )}
           <button
             type="button"
             className={`memory-trigger-btn ${memoryUpdatedBadge ? "updated" : ""}`}
             disabled={streaming}
             onClick={() => {
+              setOverflowOpen(false);
               setMemoryUpdatedBadge(null);
               setMemoryOpen(true);
             }}
@@ -334,22 +638,138 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
                 : "Coach Memory & Running Digest"
             }
           >
-            <BookOpen size={14} strokeWidth={1.75} />
+            <BookOpen size={14} strokeWidth={1.85} />
             <span>Memory</span>
-            {memoryUpdatedBadge && <span className="memory-dot" aria-hidden="true" />}
+            {memoryUpdatedBadge && (
+              <span className="memory-dot" aria-hidden="true" />
+            )}
           </button>
+
           <button
             type="button"
-            className="btn-icon"
+            className="btn-icon coach-header-icon"
             disabled={streaming}
             onClick={() => openDrawer(true)}
             aria-label="New coach thread"
             title="New thread"
           >
-            <Plus size={16} strokeWidth={1.75} />
+            <Plus size={17} strokeWidth={1.85} />
           </button>
+
+          <div className="coach-overflow-wrap" ref={overflowRef}>
+            <button
+              type="button"
+              className={`btn-icon coach-header-icon ${overflowOpen ? "open" : ""}`}
+              aria-label="Coach options"
+              aria-haspopup="menu"
+              aria-expanded={overflowOpen}
+              title="Coach options"
+              onClick={() => {
+                setOverflowOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setConfirmClear(false);
+                  return next;
+                });
+              }}
+            >
+              <MoreHorizontal size={17} strokeWidth={1.85} />
+            </button>
+
+            {overflowOpen && (
+              <div
+                className="coach-overflow-menu"
+                role="menu"
+                aria-label="Coach options"
+              >
+                {sessionCost > 0 && (
+                  <div className="coach-menu-info">
+                    <span>Thread spend</span>
+                    <span className="coach-menu-spend num mono">
+                      {formatThreadCost(sessionCost)}
+                    </span>
+                  </div>
+                )}
+
+                {messages.length > 0 &&
+                  (confirmClear ? (
+                    <div className="coach-menu-confirm">
+                      <span className="coach-menu-confirm-label">
+                        Clear conversation?
+                      </span>
+                      <div className="coach-menu-confirm-actions">
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={streaming}
+                          onClick={handleClear}
+                        >
+                          Confirm clear
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={streaming}
+                          onClick={() => setConfirmClear(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="coach-menu-item danger"
+                      disabled={streaming}
+                      onClick={() => setConfirmClear(true)}
+                    >
+                      <RotateCcw size={15} strokeWidth={1.85} />
+                      <span>Clear conversation</span>
+                    </button>
+                  ))}
+
+                {hasOverflowTopSection && (
+                  <div className="coach-menu-divider" role="separator" />
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="coach-menu-item"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setConfirmClear(false);
+                    onOpenStatus();
+                  }}
+                >
+                  <span className="coach-menu-icon-slot" aria-hidden="true">
+                    <span className={`status-dot ${systemHealth}`} />
+                  </span>
+                  <span>System status</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="coach-menu-item"
+                  onClick={() => {
+                    onToggleTheme();
+                    setOverflowOpen(false);
+                    setConfirmClear(false);
+                  }}
+                >
+                  {theme === "dark" ? (
+                    <Sun size={15} strokeWidth={1.85} />
+                  ) : (
+                    <Moon size={15} strokeWidth={1.85} />
+                  )}
+                  <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </header>
 
       <div className="chat-scroll">
         {!hasKey && (
@@ -379,53 +799,93 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         {error && <div className="notice-banner danger">{error}</div>}
 
         {messages.length === 0 && !streaming && (
-          <div className="empty-state left">
-            <h3>{activeThread?.title ?? "Ask your Trackside Coach"}</h3>
-            <p>
-              Auto routes quick stat checks to Haiku and workout design to Sonnet.
-              Drafted workouts always wait for your approval before pushing to your
-              watch.
+          <section className="coach-empty" aria-label="Coach welcome">
+            <div className="coach-empty-badge" aria-hidden="true">
+              <Sparkles size={20} strokeWidth={1.85} />
+            </div>
+            <h1 className="coach-empty-title">
+              {activeThread?.title ?? "Trackside Coach"}
+            </h1>
+            <p className="coach-empty-sub">
+              Ask about recovery, review recent runs, or draft watch-ready workouts
+              for your approval.
             </p>
-            <div className="prompt-chips">
-              {STARTER_PROMPTS.map((prompt) => (
+            <div className="coach-prompt-list">
+              {STARTER_PROMPTS.map(({ text, Icon }) => (
                 <button
-                  key={prompt}
+                  key={text}
                   type="button"
-                  className="prompt-chip"
+                  className="coach-prompt-card"
                   disabled={!hasKey}
-                  onClick={() => sendPrompt(prompt)}
+                  onClick={() => sendPrompt(text)}
                 >
-                  {prompt}
+                  <span className="coach-prompt-icon" aria-hidden="true">
+                    <Icon size={16} strokeWidth={1.85} />
+                  </span>
+                  <span className="coach-prompt-text">{text}</span>
+                  <ChevronRight
+                    size={16}
+                    strokeWidth={1.85}
+                    className="coach-prompt-arrow"
+                    aria-hidden="true"
+                  />
                 </button>
               ))}
             </div>
-          </div>
+          </section>
         )}
 
         {messages.map((msg) => {
           const msgCost = formatCostUsd(msg.cost_usd);
+          const modelLabel = shortModelLabel(msg.model_used);
+          const isCopied = copiedMsgId === msg.id;
+
           return (
             <div key={msg.id} className={`chat-turn ${msg.role}`}>
               <div className={`msg-bubble ${msg.role}`}>
-                {msg.role === "assistant" && (msg.model_used || msgCost) && (
-                  <div className="msg-meta-row">
-                    <span>{shortModelLabel(msg.model_used)}</span>
-                    {msgCost && (
-                      <span className="msg-cost num" title={usageTooltip(msg)}>
-                        {msgCost}
-                      </span>
-                    )}
-                  </div>
-                )}
                 {msg.role === "assistant" && msg.tool_calls.length > 0 && (
                   <ToolBadge tools={msg.tool_calls} />
                 )}
                 {msg.role === "assistant" ? (
-                  <div className="md-body">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {msg.content}
-                    </ReactMarkdown>
-                  </div>
+                  <>
+                    <div className="md-body">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {msg.content}
+                      </ReactMarkdown>
+                    </div>
+                    <div className="msg-footer-row">
+                      <button
+                        type="button"
+                        className={`msg-copy-btn ${isCopied ? "copied" : ""}`}
+                        onClick={() => handleCopyMessage(msg.id, msg.content)}
+                        aria-label={isCopied ? "Copied message" : "Copy message"}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check size={13} strokeWidth={2.2} />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} strokeWidth={1.85} />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+
+                      {(modelLabel || msgCost) && (
+                        <div className="msg-footer-meta" title={usageTooltip(msg)}>
+                          {modelLabel && <span>{modelLabel}</span>}
+                          {modelLabel && msgCost && (
+                            <span className="msg-meta-sep" aria-hidden="true">
+                              ·
+                            </span>
+                          )}
+                          {msgCost && <span className="msg-cost num">{msgCost}</span>}
+                        </div>
+                      )}
+                    </div>
+                  </>
                 ) : (
                   <div>{msg.content}</div>
                 )}
@@ -447,21 +907,32 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         {streaming && (
           <div className="chat-turn assistant">
             <div className="msg-bubble assistant">
-              {streamModel && (
-                <div className="msg-meta-row">
-                  <span>{shortModelLabel(streamModel)}</span>
-                </div>
-              )}
               <ToolBadge tools={streamTools} runningTool={runningTool} />
-              <div className="md-body">
-                {streamText ? (
+              {streamText ? (
+                <div className="md-body">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {streamText}
                   </ReactMarkdown>
-                ) : (
-                  <p>{runningTool ? "Checking Garmin data..." : "Thinking..."}</p>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="coach-thinking" role="status" aria-live="polite">
+                  <span className="thinking-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span>
+                    {runningTool ? "Checking Garmin data..." : "Thinking..."}
+                  </span>
+                </div>
+              )}
+              {streamModel && (
+                <div className="msg-footer-row streaming">
+                  <span className="msg-footer-meta">
+                    {shortModelLabel(streamModel)}
+                  </span>
+                </div>
+              )}
             </div>
 
             {streamWorkoutIds.map((wid) => {
@@ -479,76 +950,214 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         <div ref={endRef} />
       </div>
 
-      <div className="chat-composer">
-        <div className="composer-controls">
-          <ModelPill value={mode} onChange={setMode} disabled={streaming} />
-          {messages.length > 0 &&
-            (confirmClear ? (
-              <div className="composer-clear-confirm">
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={streaming}
-                  onClick={handleClear}
-                >
-                  Clear chat
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={streaming}
-                  onClick={() => setConfirmClear(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={streaming}
-                onClick={() => setConfirmClear(true)}
-                aria-label="Clear chat history"
-              >
-                <RotateCcw size={14} strokeWidth={1.75} />
-                <span>Clear</span>
-              </button>
-            ))}
-        </div>
+      {showScrollBottom && (
+        <button
+          type="button"
+          className="scroll-bottom-btn"
+          style={{
+            bottom: `calc(var(--nav-h) + var(--space-4) + 10px + ${composerHeight}px + 12px + env(safe-area-inset-bottom))`,
+          }}
+          aria-label="Scroll to latest message"
+          title="Scroll to bottom"
+          onClick={() => endRef.current?.scrollIntoView({ behavior: "smooth" })}
+        >
+          <ArrowDown size={17} strokeWidth={2} />
+        </button>
+      )}
 
+      <div className="coach-bottom-scrim" aria-hidden="true" />
+
+      <div
+        ref={composerRef}
+        className={`chat-composer ${input.trim() ? "has-text" : ""} ${
+          streaming ? "is-streaming" : ""
+        }`.trim()}
+        onClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (
+            target.closest(
+              "button, [role='menu'], [role='menuitem'], [role='menuitemradio']"
+            )
+          ) {
+            return;
+          }
+          textareaRef.current?.focus();
+        }}
+      >
         <form
           className="composer-form"
           onSubmit={(e) => {
             e.preventDefault();
-            sendPrompt(input);
+            if (!streaming) sendPrompt(input);
           }}
         >
           <textarea
+            ref={textareaRef}
             className="composer-input"
             rows={1}
             value={input}
-            disabled={!hasKey || streaming}
+            disabled={!hasKey}
+            enterKeyHint="enter"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
+                const isTouch =
+                  typeof window !== "undefined" &&
+                  window.matchMedia?.("(pointer: coarse)").matches;
+                if (isTouch) return;
                 e.preventDefault();
-                sendPrompt(input);
+                if (!streaming) sendPrompt(input);
               }
             }}
             placeholder={
-              hasKey
-                ? "Ask about recovery, runs, or build a workout"
-                : "Add ANTHROPIC_API_KEY in .env to chat"
+              hasKey ? "Ask your coach..." : "Add ANTHROPIC_API_KEY in .env"
             }
           />
-          <button
-            type="submit"
-            className="btn-send"
-            disabled={!hasKey || streaming || !input.trim()}
-            aria-label="Send message"
-          >
-            <ArrowUp size={18} strokeWidth={1.75} />
-          </button>
+
+          <div className="composer-toolbar">
+            <div className="composer-toolbar-left" ref={quickMenuRef}>
+              <button
+                type="button"
+                className={`composer-plus-btn ${quickMenuOpen ? "open" : ""}`}
+                disabled={!hasKey || streaming}
+                aria-label="Quick coach actions"
+                aria-haspopup="menu"
+                aria-expanded={quickMenuOpen}
+                title="Quick actions"
+                onClick={() => setQuickMenuOpen((prev) => !prev)}
+              >
+                <Plus size={18} strokeWidth={2} />
+              </button>
+
+              {quickMenuOpen && (
+                <div
+                  className="composer-quick-menu"
+                  role="menu"
+                  aria-label="Quick coach actions"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="composer-quick-item"
+                    onClick={() =>
+                      insertPromptDraft("Build a watch workout for ")
+                    }
+                  >
+                    <span className="composer-quick-icon" aria-hidden="true">
+                      <Timer size={15} strokeWidth={1.85} />
+                    </span>
+                    <span className="composer-quick-copy">
+                      <span className="composer-quick-title">Draft workout</span>
+                      <span className="composer-quick-desc">
+                        Structured intervals ready for Garmin
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="composer-quick-item"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      sendPrompt(
+                        "How is my recovery looking today based on sleep and HRV?"
+                      );
+                    }}
+                  >
+                    <span className="composer-quick-icon" aria-hidden="true">
+                      <HeartPulse size={15} strokeWidth={1.85} />
+                    </span>
+                    <span className="composer-quick-copy">
+                      <span className="composer-quick-title">
+                        Recovery check
+                      </span>
+                      <span className="composer-quick-desc">
+                        Sleep, HRV &amp; readiness guidance
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="composer-quick-item"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      sendPrompt(
+                        "Review my most recent run, pacing splits, and heart rate drift."
+                      );
+                    }}
+                  >
+                    <span className="composer-quick-icon" aria-hidden="true">
+                      <Activity size={15} strokeWidth={1.85} />
+                    </span>
+                    <span className="composer-quick-copy">
+                      <span className="composer-quick-title">
+                        Review last run
+                      </span>
+                      <span className="composer-quick-desc">
+                        Pacing splits &amp; HR efficiency
+                      </span>
+                    </span>
+                  </button>
+
+                  <div className="coach-menu-divider" role="separator" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="composer-quick-item"
+                    onClick={() => {
+                      setQuickMenuOpen(false);
+                      setMemoryUpdatedBadge(null);
+                      setMemoryOpen(true);
+                    }}
+                  >
+                    <span className="composer-quick-icon" aria-hidden="true">
+                      <BookOpen size={15} strokeWidth={1.85} />
+                    </span>
+                    <span className="composer-quick-copy">
+                      <span className="composer-quick-title">Coach memory</span>
+                      <span className="composer-quick-desc">
+                        Goals, paces &amp; running digest
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="composer-toolbar-right">
+              <ModelPill
+                value={mode}
+                onChange={setMode}
+                disabled={streaming}
+                align="right"
+              />
+
+              {streaming ? (
+                <button
+                  type="button"
+                  className="btn-send btn-stop"
+                  onClick={handleStopStreaming}
+                  aria-label="Stop response"
+                  title="Stop generating"
+                >
+                  <Square size={13} fill="currentColor" strokeWidth={0} />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="btn-send"
+                  disabled={!hasKey || !input.trim()}
+                  aria-label="Send message"
+                >
+                  <ArrowUp size={18} strokeWidth={2.2} />
+                </button>
+              )}
+            </div>
+          </div>
         </form>
       </div>
 
@@ -556,6 +1165,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         open={drawerOpen}
         threads={threads}
         activeThreadId={activeThreadId ?? "default"}
+        activeMessageCount={messages.length}
         busy={streaming}
         focusCreate={drawerFocusCreate}
         onClose={() => setDrawerOpen(false)}
@@ -563,6 +1173,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         onCreate={handleCreateThread}
         onRename={handleRenameThread}
         onArchiveToggle={handleArchiveToggle}
+        onClearThread={handleClearThread}
         onDelete={handleDeleteThread}
       />
 

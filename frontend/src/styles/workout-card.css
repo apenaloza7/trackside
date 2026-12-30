@@ -1,0 +1,282 @@
+/* ==========================================================================
+   WorkoutCard — Mobile-First Inline Approval Card & Action Ergonomics
+   ========================================================================== */
+
+.workout-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.chat-workout-wrap {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.chat-workout-wrap .workout-card {
+  border-color: var(--border-default);
+  padding: var(--space-4);
+}
+
+/* Header: prevent long titles from colliding with status pill */
+.workout-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.workout-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-title-md);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+  overflow-wrap: break-word;
+}
+
+.workout-status-pill {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Inline edit form ergonomics */
+.workout-edit-grid {
+  border: 1px solid var(--border-subtle);
+}
+
+.workout-edit-grid .field-input-sm {
+  height: 38px;
+  padding: 0 var(--space-3);
+}
+
+.workout-date-input-row .btn-icon {
+  width: 38px;
+  height: 38px;
+}
+
+.payload-pre {
+  -webkit-overflow-scrolling: touch;
+}
+
+.workout-error-banner {
+  margin-bottom: 0;
+}
+
+/* ==========================================================================
+   Action Footer — Draft Two-Tier Mobile Layout, Discard Confirm & Read-Only
+   ========================================================================== */
+
+.workout-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  flex-wrap: nowrap;
+  padding-top: var(--space-3);
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Primary CTA: prominent 44px full-width pill on mobile */
+.workout-actions .workout-primary-cta {
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--space-4);
+  font-size: var(--text-body);
+  font-weight: 600;
+  gap: var(--space-2);
+  letter-spacing: -0.005em;
+}
+
+/* Balanced secondary action row: Edit/Save/Cancel + Discard left, </> right */
+.workout-secondary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.workout-secondary-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.workout-actions .workout-action-btn {
+  height: 40px;
+  padding: 0 14px;
+  font-size: var(--text-caption);
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Tighter horizontal padding in edit mode so Save + Cancel + Discard + </> never wrap */
+.workout-actions-draft.is-editing .workout-secondary-left {
+  gap: 6px;
+}
+
+.workout-actions-draft.is-editing .workout-action-btn {
+  padding: 0 11px;
+}
+
+/* 40x40 touch target for raw JSON toggle */
+.workout-actions .workout-json-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-tertiary);
+  flex-shrink: 0;
+}
+
+.workout-actions .workout-json-btn:hover:not(:disabled) {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+  border-color: transparent;
+}
+
+.workout-actions .workout-json-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+/* Full-width inline discard confirmation bar */
+.workout-discard-bar {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--status-danger-soft);
+  border: 1px solid var(--status-danger-border);
+}
+
+.workout-discard-prompt {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  color: var(--status-danger);
+}
+
+.workout-discard-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.workout-discard-actions .workout-discard-cancel {
+  flex: 0 0 auto;
+  min-width: 84px;
+}
+
+.workout-discard-actions .workout-discard-confirm {
+  flex: 1;
+}
+
+/* Read-only / non-draft footer (pushed, rejected, approved) */
+.workout-actions.workout-actions-readonly {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: var(--space-2);
+}
+
+.workout-actions .workout-inspect-btn {
+  height: 38px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  gap: 6px;
+}
+
+.workout-actions .workout-inspect-btn:hover:not(:disabled) {
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+}
+
+.workout-actions .workout-inspect-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+/* Ultra-narrow screens (320px iPhone SE): guarantee single-line edit bar */
+@media (max-width: 360px) {
+  .workout-actions-draft.is-editing .workout-secondary-left {
+    gap: 4px;
+  }
+
+  .workout-actions-draft.is-editing .workout-action-btn {
+    padding: 0 9px;
+    font-size: var(--text-micro);
+    gap: 4px;
+  }
+
+  .workout-actions-draft.is-editing .workout-discard-btn svg {
+    display: none;
+  }
+}
+
+/* Wider mobile / desktop shell (>= 480px) */
+@media (min-width: 480px) {
+  .workout-actions.workout-actions-draft:not(.is-editing) {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .workout-actions.workout-actions-draft:not(.is-editing) .workout-primary-cta {
+    width: auto;
+    height: 40px;
+    padding: 0 18px;
+    flex-shrink: 0;
+  }
+
+  .workout-actions.workout-actions-draft:not(.is-editing) .workout-secondary-bar {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+
+  .workout-actions .workout-action-btn {
+    height: 38px;
+  }
+
+  .workout-discard-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 10px var(--space-3);
+  }
+
+  .workout-discard-actions {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .workout-discard-actions .workout-discard-cancel,
+  .workout-discard-actions .workout-discard-confirm {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+}

@@ -528,12 +528,14 @@ export async function streamChat(
   message: string,
   mode: ModelMode,
   onEvent: (event: StreamEvent) => void,
-  sessionId = "default"
+  sessionId = "default",
+  signal?: AbortSignal
 ): Promise<void> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, mode, session_id: sessionId }),
+    signal,
   });
 
   if (!res.ok || !res.body) {
@@ -544,23 +546,31 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-    for (const chunk of chunks) {
-      const line = chunk.trim();
-      if (!line.startsWith("data:")) continue;
-      const raw = line.slice(5).trim();
-      if (!raw) continue;
-      try {
-        onEvent(JSON.parse(raw) as StreamEvent);
-      } catch {
-        // skip malformed frame
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      for (const chunk of chunks) {
+        const line = chunk.trim();
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        try {
+          onEvent(JSON.parse(raw) as StreamEvent);
+        } catch {
+          // skip malformed frame
+        }
       }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore if already released
     }
   }
 }

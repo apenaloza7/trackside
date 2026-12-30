@@ -1,0 +1,416 @@
+/* ==========================================================================
+   Thread Drawer — Mobile-First Bottom Sheet Refinements
+   Scoped to .thread-drawer-sheet so shared .sheet-* drawers stay unaffected.
+   ========================================================================== */
+
+/* Header & Creation Controls (40px touch targets, 16px inputs to prevent iOS zoom) */
+.thread-drawer-sheet .sheet-header {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.thread-drawer-sheet .thread-close-btn {
+  width: var(--control-md);
+  height: var(--control-md);
+}
+
+.thread-drawer-sheet .thread-create-box {
+  gap: var(--space-3);
+}
+
+.thread-drawer-sheet .thread-create-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.thread-drawer-sheet .thread-create-input,
+.thread-drawer-sheet .thread-rename-input {
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  font-size: var(--text-input); /* 16px: prevents iOS Safari auto-zoom */
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+}
+
+.thread-drawer-sheet .thread-create-input:focus,
+.thread-drawer-sheet .thread-rename-input:focus {
+  border-color: var(--accent);
+}
+
+.thread-drawer-sheet .thread-create-btn {
+  height: var(--control-md);
+  padding: 0 var(--space-4);
+  font-size: var(--text-body);
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Preset Quick-Create Chips (36px height, crisp tactile pills) */
+.thread-drawer-sheet .thread-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.thread-drawer-sheet .thread-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.thread-drawer-sheet .thread-preset-chip:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.thread-drawer-sheet .thread-preset-chip:active:not(:disabled) {
+  transform: scale(0.97);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.thread-drawer-sheet .thread-preset-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Thread List & Card Polish */
+.thread-drawer-sheet .thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.thread-drawer-sheet .thread-row {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.thread-drawer-sheet .thread-row.expanded:not(.active) {
+  border-color: var(--border-default);
+}
+
+.thread-drawer-sheet .thread-row.active {
+  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--bg-surface));
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.thread-drawer-sheet .thread-row.archived {
+  opacity: 0.8;
+}
+
+.thread-drawer-sheet .thread-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.thread-drawer-sheet .thread-select-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.thread-drawer-sheet .thread-select-btn:disabled {
+  cursor: not-allowed;
+}
+
+.thread-drawer-sheet .thread-title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.thread-drawer-sheet .thread-active-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  flex-shrink: 0;
+}
+
+.thread-drawer-sheet .thread-row-title {
+  font-size: var(--text-title-sm); /* 15px semibold */
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-drawer-sheet .thread-row-preview {
+  font-size: var(--text-caption); /* 13px muted */
+  line-height: var(--lh-snug);
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-drawer-sheet .thread-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-micro); /* 12px */
+  line-height: var(--lh-snug);
+  color: var(--ink-tertiary);
+  margin-top: 2px;
+}
+
+.thread-drawer-sheet .thread-meta-sep {
+  color: var(--ink-tertiary);
+  opacity: 0.65;
+  user-select: none;
+}
+
+.thread-drawer-sheet .thread-row-cost {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+/* Single Overflow Toggle Button (>= 40x40px iOS touch target) */
+.thread-drawer-sheet .thread-more-btn {
+  width: var(--control-md);
+  height: var(--control-md);
+  min-width: var(--control-md);
+  min-height: var(--control-md);
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-right: -4px;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.thread-drawer-sheet .thread-more-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--ink-primary);
+}
+
+.thread-drawer-sheet .thread-more-btn.open {
+  background: var(--bg-surface);
+  border-color: var(--border-default);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-control);
+}
+
+.thread-drawer-sheet .thread-more-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.thread-drawer-sheet .thread-more-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Inline Expanded Action Bar */
+.thread-drawer-sheet .thread-action-bar {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  animation: thread-tray-in var(--dur-base) var(--ease-out);
+}
+
+.thread-drawer-sheet .thread-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.thread-drawer-sheet .thread-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.thread-drawer-sheet .thread-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.thread-drawer-sheet .thread-action-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.thread-drawer-sheet .thread-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.thread-drawer-sheet .thread-action-btn-danger {
+  margin-left: auto;
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  box-shadow: none;
+}
+
+.thread-drawer-sheet .thread-action-btn-danger:hover:not(:disabled) {
+  border-color: var(--status-danger);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+/* Inline Rename Row */
+.thread-drawer-sheet .thread-rename-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.thread-drawer-sheet .thread-rename-btn {
+  width: var(--control-md);
+  height: var(--control-md);
+  min-width: var(--control-md);
+  min-height: var(--control-md);
+}
+
+/* Inline 2-Step Confirmation Banners (Delete & Clear) */
+.thread-drawer-sheet .thread-confirm-banner {
+  margin-top: var(--space-3);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--status-danger-border);
+  background: var(--status-danger-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: var(--lh-snug);
+  color: var(--status-danger);
+  animation: thread-tray-in var(--dur-base) var(--ease-out);
+}
+
+.thread-drawer-sheet .thread-confirm-banner.warn {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-soft);
+  color: var(--status-warn-ink);
+}
+
+.thread-drawer-sheet .thread-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.thread-drawer-sheet .thread-confirm-btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: var(--text-caption);
+}
+
+.thread-drawer-sheet .thread-confirm-btn-warn {
+  background: var(--bg-surface);
+  border: 1px solid var(--status-warn-border);
+  color: var(--status-warn-ink);
+  box-shadow: var(--shadow-control);
+}
+
+.thread-drawer-sheet .thread-confirm-btn-warn:hover:not(:disabled) {
+  border-color: var(--status-warn);
+  background: var(--bg-subtle);
+}
+
+/* Archived Disclosure Toggle */
+.thread-drawer-sheet .disclosure-toggle {
+  min-height: 36px;
+  padding: var(--space-1) 2px;
+}
+
+@keyframes thread-tray-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-drawer-sheet .thread-action-bar,
+  .thread-drawer-sheet .thread-confirm-banner {
+    animation: none;
+  }
+}

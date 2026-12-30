@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ChevronRight,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -40,19 +42,26 @@ function formatThreadTime(iso: string | null | undefined): string {
   return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-interface ThreadDrawerProps {
+export interface ThreadDrawerProps {
   open: boolean;
   threads: ChatThread[];
   activeThreadId: string;
   busy?: boolean;
   focusCreate?: boolean;
+  activeMessageCount?: number;
   onClose: () => void;
   onSelect: (threadId: string) => void;
   onCreate: (title: string) => Promise<void>;
   onRename: (threadId: string, title: string) => Promise<void>;
   onArchiveToggle: (threadId: string, archived: boolean) => Promise<void>;
   onDelete: (threadId: string) => Promise<void>;
+  onClearThread?: (threadId: string) => Promise<void>;
 }
+
+type PendingConfirm = {
+  threadId: string;
+  type: "clear" | "delete";
+} | null;
 
 export function ThreadDrawer({
   open,
@@ -60,17 +69,20 @@ export function ThreadDrawer({
   activeThreadId,
   busy = false,
   focusCreate = false,
+  activeMessageCount,
   onClose,
   onSelect,
   onCreate,
   onRename,
   onArchiveToggle,
   onDelete,
+  onClearThread,
 }: ThreadDrawerProps) {
   const [newTitle, setNewTitle] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<PendingConfirm>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -79,7 +91,8 @@ export function ThreadDrawer({
   useEffect(() => {
     if (!open) {
       setEditingId(null);
-      setConfirmDeleteId(null);
+      setExpandedId(null);
+      setConfirmAction(null);
       setLocalError(null);
       return;
     }
@@ -92,9 +105,16 @@ export function ThreadDrawer({
   useEffect(() => {
     if (!open) return;
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !editingId) {
-        onClose();
+      if (e.key !== "Escape" || editingId) return;
+      if (confirmAction) {
+        setConfirmAction(null);
+        return;
       }
+      if (expandedId) {
+        setExpandedId(null);
+        return;
+      }
+      onClose();
     }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -103,7 +123,7 @@ export function ThreadDrawer({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open, editingId, onClose]);
+  }, [open, editingId, confirmAction, expandedId, onClose]);
 
   if (!open) return null;
 
@@ -126,8 +146,16 @@ export function ThreadDrawer({
     }
   }
 
+  function toggleRowActions(threadId: string) {
+    setLocalError(null);
+    setConfirmAction(null);
+    setEditingId(null);
+    setExpandedId((prev) => (prev === threadId ? null : threadId));
+  }
+
   function startRename(thread: ChatThread) {
-    setConfirmDeleteId(null);
+    setExpandedId(null);
+    setConfirmAction(null);
     setEditingId(thread.id);
     setEditTitle(thread.title);
     setLocalError(null);
@@ -148,13 +176,29 @@ export function ThreadDrawer({
     }
   }
 
+  async function handleClear(threadId: string) {
+    if (!onClearThread || workingId || busy) return;
+    setWorkingId(threadId);
+    setLocalError(null);
+    try {
+      await onClearThread(threadId);
+      setConfirmAction(null);
+      setExpandedId(null);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Could not clear thread.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
   async function handleArchive(thread: ChatThread) {
     if (workingId || busy) return;
     setWorkingId(thread.id);
-    setConfirmDeleteId(null);
+    setConfirmAction(null);
     setLocalError(null);
     try {
       await onArchiveToggle(thread.id, !thread.archived);
+      setExpandedId(null);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Could not update thread.");
     } finally {
@@ -168,7 +212,8 @@ export function ThreadDrawer({
     setLocalError(null);
     try {
       await onDelete(threadId);
-      setConfirmDeleteId(null);
+      setConfirmAction(null);
+      setExpandedId(null);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Could not delete thread.");
     } finally {
@@ -179,18 +224,29 @@ export function ThreadDrawer({
   function renderThreadRow(thread: ChatThread) {
     const isActive = thread.id === activeThreadId;
     const isEditing = editingId === thread.id;
-    const isConfirmingDelete = confirmDeleteId === thread.id;
+    const isExpanded = expandedId === thread.id && !isEditing;
+    const isConfirmingClear =
+      confirmAction?.threadId === thread.id && confirmAction.type === "clear";
+    const isConfirmingDelete =
+      confirmAction?.threadId === thread.id && confirmAction.type === "delete";
     const isRowBusy = workingId === thread.id;
+    const canClear =
+      Boolean(onClearThread) &&
+      (thread.message_count > 0 || (isActive && (activeMessageCount ?? 0) > 0));
     const updatedIso = thread.last_message_at || thread.updated_at;
+    const displayMessageCount =
+      isActive && activeMessageCount != null
+        ? Math.max(thread.message_count, activeMessageCount)
+        : thread.message_count;
     const msgLabel =
-      thread.message_count === 1 ? "1 msg" : `${thread.message_count} msgs`;
+      displayMessageCount === 1 ? "1 msg" : `${displayMessageCount} msgs`;
 
     return (
       <div
         key={thread.id}
         className={`thread-row ${isActive ? "active" : ""} ${
           thread.archived ? "archived" : ""
-        }`}
+        } ${isExpanded ? "expanded" : ""}`}
       >
         {isEditing ? (
           <form
@@ -202,7 +258,7 @@ export function ThreadDrawer({
           >
             <input
               type="text"
-              className="field-input field-input-sm"
+              className="field-input thread-rename-input"
               value={editTitle}
               maxLength={80}
               autoFocus
@@ -218,22 +274,22 @@ export function ThreadDrawer({
             />
             <button
               type="submit"
-              className="btn-icon btn-icon-confirm"
+              className="btn-icon btn-icon-confirm thread-rename-btn"
               disabled={isRowBusy || !editTitle.trim()}
               aria-label="Save title"
               title="Save"
             >
-              <Check size={16} strokeWidth={1.75} />
+              <Check size={18} strokeWidth={1.75} />
             </button>
             <button
               type="button"
-              className="btn-icon"
+              className="btn-icon thread-rename-btn"
               disabled={isRowBusy}
               onClick={() => setEditingId(null)}
               aria-label="Cancel rename"
               title="Cancel"
             >
-              <X size={16} strokeWidth={1.75} />
+              <X size={18} strokeWidth={1.75} />
             </button>
           </form>
         ) : (
@@ -255,76 +311,141 @@ export function ThreadDrawer({
                 <div className="thread-row-preview">{thread.last_message_preview}</div>
               )}
               <div className="thread-row-meta">
-                <span>{msgLabel}</span>
+                <span className="num">{msgLabel}</span>
+                <span className="thread-meta-sep" aria-hidden="true">
+                  ·
+                </span>
                 <span>{formatThreadTime(updatedIso)}</span>
                 {thread.cost_usd > 0 && (
-                  <span className="thread-row-cost num">
-                    {formatThreadCost(thread.cost_usd)}
-                  </span>
+                  <>
+                    <span className="thread-meta-sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="thread-row-cost num">
+                      {formatThreadCost(thread.cost_usd)}
+                    </span>
+                  </>
                 )}
               </div>
             </button>
 
-            <div className="thread-row-actions">
+            <button
+              type="button"
+              className={`thread-more-btn ${isExpanded ? "open" : ""}`}
+              disabled={isRowBusy || busy}
+              onClick={() => toggleRowActions(thread.id)}
+              aria-label={`Manage ${thread.title}`}
+              aria-expanded={isExpanded}
+              aria-controls={`thread-actions-${thread.id}`}
+            >
+              <MoreHorizontal size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+        )}
+
+        {isExpanded && !isConfirmingClear && !isConfirmingDelete && (
+          <div id={`thread-actions-${thread.id}`} className="thread-action-bar">
+            <div className="thread-action-group">
               <button
                 type="button"
-                className="btn-icon btn-icon-ghost"
+                className="thread-action-btn"
                 disabled={isRowBusy || busy}
                 onClick={() => startRename(thread)}
-                aria-label={`Rename ${thread.title}`}
-                title="Rename"
               >
                 <Pencil size={14} strokeWidth={1.75} />
+                <span>Rename</span>
               </button>
+
+              {canClear && (
+                <button
+                  type="button"
+                  className="thread-action-btn"
+                  disabled={isRowBusy || busy}
+                  onClick={() =>
+                    setConfirmAction({ threadId: thread.id, type: "clear" })
+                  }
+                >
+                  <RotateCcw size={14} strokeWidth={1.75} />
+                  <span>Clear</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                className="btn-icon btn-icon-ghost"
+                className="thread-action-btn"
                 disabled={isRowBusy || busy}
                 onClick={() => handleArchive(thread)}
-                aria-label={
-                  thread.archived
-                    ? `Unarchive ${thread.title}`
-                    : `Archive ${thread.title}`
-                }
-                title={thread.archived ? "Unarchive" : "Archive"}
               >
                 {thread.archived ? (
                   <ArchiveRestore size={14} strokeWidth={1.75} />
                 ) : (
                   <Archive size={14} strokeWidth={1.75} />
                 )}
-              </button>
-              <button
-                type="button"
-                className="btn-icon btn-icon-ghost btn-icon-danger"
-                disabled={isRowBusy || busy}
-                onClick={() =>
-                  setConfirmDeleteId(isConfirmingDelete ? null : thread.id)
-                }
-                aria-label={`Delete ${thread.title}`}
-                title="Delete"
-              >
-                <Trash2 size={14} strokeWidth={1.75} />
+                <span>{thread.archived ? "Unarchive" : "Archive"}</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              className="thread-action-btn thread-action-btn-danger"
+              disabled={isRowBusy || busy}
+              onClick={() =>
+                setConfirmAction({ threadId: thread.id, type: "delete" })
+              }
+            >
+              <Trash2 size={14} strokeWidth={1.75} />
+              <span>Delete</span>
+            </button>
           </div>
         )}
 
-        {isConfirmingDelete && !isEditing && (
-          <div className="thread-delete-confirm">
-            <span>Delete thread and its messages?</span>
-            <div className="thread-delete-confirm-actions">
+        {isExpanded && isConfirmingClear && (
+          <div
+            id={`thread-actions-${thread.id}`}
+            className="thread-confirm-banner warn"
+            role="alert"
+          >
+            <span>Clear all messages in this thread?</span>
+            <div className="thread-confirm-actions">
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost thread-confirm-btn"
                 disabled={isRowBusy}
-                onClick={() => setConfirmDeleteId(null)}
+                onClick={() => setConfirmAction(null)}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="btn btn-danger btn-sm"
+                className="btn thread-confirm-btn thread-confirm-btn-warn"
+                disabled={isRowBusy}
+                onClick={() => handleClear(thread.id)}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isExpanded && isConfirmingDelete && (
+          <div
+            id={`thread-actions-${thread.id}`}
+            className="thread-confirm-banner"
+            role="alert"
+          >
+            <span>Delete thread and its messages?</span>
+            <div className="thread-confirm-actions">
+              <button
+                type="button"
+                className="btn btn-ghost thread-confirm-btn"
+                disabled={isRowBusy}
+                onClick={() => setConfirmAction(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger thread-confirm-btn"
                 disabled={isRowBusy}
                 onClick={() => handleDelete(thread.id)}
               >
@@ -346,7 +467,7 @@ export function ThreadDrawer({
       }}
     >
       <div
-        className="sheet-panel"
+        className="sheet-panel thread-drawer-sheet"
         role="dialog"
         aria-modal="true"
         aria-label="Coach threads"
@@ -363,7 +484,7 @@ export function ThreadDrawer({
           </div>
           <button
             type="button"
-            className="btn-icon"
+            className="btn-icon thread-close-btn"
             onClick={onClose}
             aria-label="Close threads"
           >
@@ -383,7 +504,7 @@ export function ThreadDrawer({
               <input
                 ref={createInputRef}
                 type="text"
-                className="field-input field-input-sm"
+                className="field-input thread-create-input"
                 placeholder="New thread title..."
                 value={newTitle}
                 maxLength={80}
@@ -392,10 +513,10 @@ export function ThreadDrawer({
               />
               <button
                 type="submit"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary thread-create-btn"
                 disabled={Boolean(workingId) || busy || !newTitle.trim()}
               >
-                <Plus size={14} strokeWidth={1.75} />
+                <Plus size={16} strokeWidth={1.75} />
                 <span>New</span>
               </button>
             </form>

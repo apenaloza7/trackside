@@ -1,4 +1,4 @@
-import { BookOpen, Wrench } from "lucide-react";
+import { BookOpen, ChevronRight, Wrench } from "lucide-react";
 import type { ToolCallTrace } from "../api/client";
 
 interface ToolBadgeProps {
@@ -16,13 +16,14 @@ function humanizeToolName(raw: string): string {
 export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
   if (tools.length === 0 && !runningTool) return null;
 
+  const isMemoryRunning = runningTool === "update_coach_memory";
   const onlyMemory =
     !runningTool &&
     tools.length > 0 &&
     tools.every((t) => t.name === "update_coach_memory");
 
   let label: string;
-  if (runningTool === "update_coach_memory") {
+  if (isMemoryRunning) {
     label = "Updating coach memory...";
   } else if (runningTool) {
     label = `Checking ${humanizeToolName(runningTool)}...`;
@@ -35,22 +36,53 @@ export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
     label = `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
   }
 
+  const className = [
+    "tool-disclosure",
+    onlyMemory || isMemoryRunning ? "memory-update" : "",
+    runningTool ? "running" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  if (runningTool && tools.length === 0) {
+    return (
+      <div className={className} role="status" aria-live="polite">
+        <div className="tool-summary-static">
+          <span className="tool-pulse-dot" aria-hidden="true" />
+          <span>{label}</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <details className={`tool-disclosure ${onlyMemory ? "memory-update" : ""}`}>
+    <details className={className}>
       <summary>
-        {onlyMemory || runningTool === "update_coach_memory" ? (
-          <BookOpen size={14} strokeWidth={1.75} />
+        {runningTool ? (
+          <span className="tool-pulse-dot" aria-hidden="true" />
+        ) : onlyMemory ? (
+          <BookOpen size={13} strokeWidth={1.85} className="tool-icon" />
         ) : (
-          <Wrench size={14} strokeWidth={1.75} />
+          <Wrench size={13} strokeWidth={1.85} className="tool-icon" />
         )}
-        <span>{label}</span>
+        <span className="tool-label">{label}</span>
+        {tools.length > 0 && (
+          <ChevronRight
+            size={13}
+            strokeWidth={2}
+            className="tool-chevron"
+            aria-hidden="true"
+          />
+        )}
       </summary>
       {tools.length > 0 && (
         <ul>
           {tools.map((t, i) => (
             <li key={`${t.name}-${i}`}>
-              {t.name}
-              {t.summary ? ` (${t.summary})` : ""}
+              <span className="tool-item-name">{t.name}</span>
+              {t.summary ? (
+                <span className="tool-item-summary"> — {t.summary}</span>
+              ) : null}
             </li>
           ))}
         </ul>
