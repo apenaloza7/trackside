@@ -96,8 +96,13 @@ export function ThreadDrawer({
         onClose();
       }
     }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [open, editingId, onClose]);
 
   if (!open) return null;
@@ -197,7 +202,7 @@ export function ThreadDrawer({
           >
             <input
               type="text"
-              className="thread-rename-input"
+              className="field-input field-input-sm"
               value={editTitle}
               maxLength={80}
               autoFocus
@@ -213,22 +218,22 @@ export function ThreadDrawer({
             />
             <button
               type="submit"
-              className="thread-icon-btn confirm"
+              className="btn-icon btn-icon-confirm"
               disabled={isRowBusy || !editTitle.trim()}
               aria-label="Save title"
               title="Save"
             >
-              <Check size={15} />
+              <Check size={16} strokeWidth={1.75} />
             </button>
             <button
               type="button"
-              className="thread-icon-btn"
+              className="btn-icon"
               disabled={isRowBusy}
               onClick={() => setEditingId(null)}
               aria-label="Cancel rename"
               title="Cancel"
             >
-              <X size={15} />
+              <X size={16} strokeWidth={1.75} />
             </button>
           </form>
         ) : (
@@ -251,29 +256,29 @@ export function ThreadDrawer({
               )}
               <div className="thread-row-meta">
                 <span>{msgLabel}</span>
-                <span aria-hidden="true">·</span>
                 <span>{formatThreadTime(updatedIso)}</span>
-                <span aria-hidden="true">·</span>
-                <span className="thread-row-cost num">
-                  {formatThreadCost(thread.cost_usd)}
-                </span>
+                {thread.cost_usd > 0 && (
+                  <span className="thread-row-cost num">
+                    {formatThreadCost(thread.cost_usd)}
+                  </span>
+                )}
               </div>
             </button>
 
             <div className="thread-row-actions">
               <button
                 type="button"
-                className="thread-icon-btn"
+                className="btn-icon btn-icon-ghost"
                 disabled={isRowBusy || busy}
                 onClick={() => startRename(thread)}
                 aria-label={`Rename ${thread.title}`}
                 title="Rename"
               >
-                <Pencil size={14} />
+                <Pencil size={14} strokeWidth={1.75} />
               </button>
               <button
                 type="button"
-                className="thread-icon-btn"
+                className="btn-icon btn-icon-ghost"
                 disabled={isRowBusy || busy}
                 onClick={() => handleArchive(thread)}
                 aria-label={
@@ -283,11 +288,15 @@ export function ThreadDrawer({
                 }
                 title={thread.archived ? "Unarchive" : "Archive"}
               >
-                {thread.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                {thread.archived ? (
+                  <ArchiveRestore size={14} strokeWidth={1.75} />
+                ) : (
+                  <Archive size={14} strokeWidth={1.75} />
+                )}
               </button>
               <button
                 type="button"
-                className="thread-icon-btn danger"
+                className="btn-icon btn-icon-ghost btn-icon-danger"
                 disabled={isRowBusy || busy}
                 onClick={() =>
                   setConfirmDeleteId(isConfirmingDelete ? null : thread.id)
@@ -295,7 +304,7 @@ export function ThreadDrawer({
                 aria-label={`Delete ${thread.title}`}
                 title="Delete"
               >
-                <Trash2 size={14} />
+                <Trash2 size={14} strokeWidth={1.75} />
               </button>
             </div>
           </div>
@@ -307,7 +316,7 @@ export function ThreadDrawer({
             <div className="thread-delete-confirm-actions">
               <button
                 type="button"
-                className="btn-ghost thread-mini-btn"
+                className="btn btn-ghost btn-sm"
                 disabled={isRowBusy}
                 onClick={() => setConfirmDeleteId(null)}
               >
@@ -315,7 +324,7 @@ export function ThreadDrawer({
               </button>
               <button
                 type="button"
-                className="btn-signal thread-mini-btn"
+                className="btn btn-danger btn-sm"
                 disabled={isRowBusy}
                 onClick={() => handleDelete(thread.id)}
               >
@@ -330,101 +339,113 @@ export function ThreadDrawer({
 
   return (
     <div
-      className="thread-backdrop"
+      className="sheet-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="thread-sheet"
+        className="sheet-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Coach threads"
       >
-        <div className="thread-sheet-head">
-          <div className="thread-sheet-title-group">
-            <MessageSquare size={16} />
-            <h2>Coach threads</h2>
-            <span className="thread-count-pill num">{activeThreads.length}</span>
+        <div className="sheet-handle-wrap" aria-hidden="true">
+          <span className="sheet-handle" />
+        </div>
+
+        <header className="sheet-header">
+          <div className="sheet-title-group">
+            <MessageSquare size={16} strokeWidth={1.75} />
+            <h2 className="sheet-title">Coach threads</h2>
+            <span className="pill ok num">{activeThreads.length}</span>
           </div>
           <button
             type="button"
-            className="thread-icon-btn"
+            className="btn-icon"
             onClick={onClose}
             aria-label="Close threads"
           >
-            <X size={18} />
+            <X size={18} strokeWidth={1.75} />
           </button>
-        </div>
+        </header>
 
-        <div className="thread-create-box">
-          <form
-            className="thread-create-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleCreateSubmit(newTitle);
-            }}
-          >
-            <input
-              ref={createInputRef}
-              type="text"
-              className="thread-create-input"
-              placeholder="New thread title..."
-              value={newTitle}
-              maxLength={80}
-              disabled={Boolean(workingId) || busy}
-              onChange={(e) => setNewTitle(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="btn-primary thread-create-btn"
-              disabled={Boolean(workingId) || busy || !newTitle.trim()}
+        <div className="sheet-subheader">
+          <div className="thread-create-box">
+            <form
+              className="thread-create-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleCreateSubmit(newTitle);
+              }}
             >
-              <Plus size={15} />
-              <span>New</span>
-            </button>
-          </form>
-
-          <div className="thread-presets">
-            {THREAD_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className="thread-preset-chip"
+              <input
+                ref={createInputRef}
+                type="text"
+                className="field-input field-input-sm"
+                placeholder="New thread title..."
+                value={newTitle}
+                maxLength={80}
                 disabled={Boolean(workingId) || busy}
-                onClick={() => handleCreateSubmit(preset)}
+                onChange={(e) => setNewTitle(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={Boolean(workingId) || busy || !newTitle.trim()}
               >
-                <Plus size={12} />
-                <span>{preset}</span>
+                <Plus size={14} strokeWidth={1.75} />
+                <span>New</span>
               </button>
-            ))}
+            </form>
+
+            <div className="thread-presets">
+              {THREAD_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="thread-preset-chip"
+                  disabled={Boolean(workingId) || busy}
+                  onClick={() => handleCreateSubmit(preset)}
+                >
+                  <Plus size={14} strokeWidth={1.75} />
+                  <span>{preset}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {localError && (
-          <div className="notice-banner signal thread-drawer-error">{localError}</div>
-        )}
+        <div className="sheet-body">
+          {localError && (
+            <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+              <span>{localError}</span>
+            </div>
+          )}
 
-        <div className="thread-list-scroll">
           <div className="thread-list">
             {activeThreads.map((thread) => renderThreadRow(thread))}
           </div>
 
           {archivedThreads.length > 0 && (
-            <div className="thread-archived-section">
+            <div className="thread-list">
               <button
                 type="button"
-                className="thread-archived-toggle"
+                className="disclosure-toggle"
                 onClick={() => setShowArchived((prev) => !prev)}
                 aria-expanded={showArchived}
               >
-                {showArchived ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                {showArchived ? (
+                  <ChevronDown size={16} strokeWidth={1.75} />
+                ) : (
+                  <ChevronRight size={16} strokeWidth={1.75} />
+                )}
                 <span>Archived ({archivedThreads.length})</span>
               </button>
 
               {showArchived && (
-                <div className="thread-list archived-list">
+                <div className="thread-list">
                   {archivedThreads.map((thread) => renderThreadRow(thread))}
                 </div>
               )}
@@ -432,10 +453,10 @@ export function ThreadDrawer({
           )}
         </div>
 
-        <div className="thread-sheet-foot">
+        <footer className="sheet-footer">
           <span>Total across threads</span>
           <span className="num">{formatThreadCost(totalCost)}</span>
-        </div>
+        </footer>
       </div>
     </div>
   );

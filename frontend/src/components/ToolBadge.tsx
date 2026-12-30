@@ -6,6 +6,13 @@ interface ToolBadgeProps {
   runningTool?: string | null;
 }
 
+function humanizeToolName(raw: string): string {
+  return raw
+    .replace(/^(get_|fetch_|list_|read_)/, "")
+    .replace(/_/g, " ")
+    .trim();
+}
+
 export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
   if (tools.length === 0 && !runningTool) return null;
 
@@ -16,14 +23,14 @@ export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
 
   let label: string;
   if (runningTool === "update_coach_memory") {
-    label = "Updating Coach Memory...";
+    label = "Updating coach memory...";
   } else if (runningTool) {
-    label = `Running ${runningTool}`;
+    label = `Checking ${humanizeToolName(runningTool)}...`;
   } else if (onlyMemory) {
     label =
       tools.length === 1 && tools[0].summary
-        ? `Memory · ${tools[0].summary}`
-        : `Updated Coach Memory (${tools.length})`;
+        ? `Memory updated: ${tools[0].summary}`
+        : `Updated coach memory (${tools.length})`;
   } else {
     label = `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
   }
@@ -32,9 +39,9 @@ export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
     <details className={`tool-disclosure ${onlyMemory ? "memory-update" : ""}`}>
       <summary>
         {onlyMemory || runningTool === "update_coach_memory" ? (
-          <BookOpen size={13} />
+          <BookOpen size={14} strokeWidth={1.75} />
         ) : (
-          <Wrench size={13} />
+          <Wrench size={14} strokeWidth={1.75} />
         )}
         <span>{label}</span>
       </summary>

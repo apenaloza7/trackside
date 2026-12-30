@@ -9,13 +9,13 @@ export function SyncButton({ syncing, onSync }: SyncButtonProps) {
   return (
     <button
       type="button"
-      className="btn-sync"
+      className="btn btn-secondary btn-sm"
       disabled={syncing}
       onClick={onSync}
-      aria-label="Sync Garmin data now"
+      aria-label="Sync Garmin data"
     >
-      <RefreshCw size={14} className={syncing ? "spin" : ""} />
-      <span>{syncing ? "Syncing" : "Sync now"}</span>
+      <RefreshCw size={14} strokeWidth={1.75} className={syncing ? "spin" : ""} />
+      <span>{syncing ? "Syncing" : "Sync"}</span>
     </button>
   );
 }

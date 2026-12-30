@@ -14,7 +14,7 @@ const OPTIONS: { id: ModelMode; label: string }[] = [
 
 export function ModelPill({ value, onChange, disabled }: ModelPillProps) {
   return (
-    <div className="model-pill" role="radiogroup" aria-label="Coach model mode">
+    <div className="segmented" role="radiogroup" aria-label="Coach model mode">
       {OPTIONS.map((opt) => {
         const active = value === opt.id;
         return (
@@ -24,7 +24,7 @@ export function ModelPill({ value, onChange, disabled }: ModelPillProps) {
             role="radio"
             aria-checked={active}
             disabled={disabled}
-            className={`${active ? "active" : ""} ${opt.id === "coach" ? "coach" : ""}`.trim()}
+            className={`${active ? "active" : ""} ${opt.id === "coach" ? "telemetry" : ""}`.trim()}
             onClick={() => onChange(opt.id)}
           >
             {opt.label}

@@ -39,11 +39,10 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
       <div className="empty-state">
         <h3>No workouts queued</h3>
         <p>
-          Ask your AI Coach to build a session. Drafts land here with a visual step
-          breakdown so you can tweak reps, target zones, paces, or the scheduled date
-          before pushing to your watch.
+          Ask Coach to build a session. Drafts land here so you can adjust steps,
+          targets, or dates before pushing to your watch.
         </p>
-        <button type="button" className="btn-primary" onClick={onGoToCoach}>
+        <button type="button" className="btn btn-primary" onClick={onGoToCoach}>
           Open Coach
         </button>
       </div>
@@ -58,7 +57,7 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
             <h2>Awaiting approval</h2>
             <span className="section-meta num">{pending.length}</span>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="card-stack">
             {pending.map((wk) => (
               <WorkoutCard key={wk.id} workout={wk} onUpdated={handleUpdated} />
             ))}
@@ -72,7 +71,7 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
             <h2>History</h2>
             <span className="section-meta num">{history.length}</span>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="card-stack">
             {history.map((wk) => (
               <WorkoutCard key={wk.id} workout={wk} onUpdated={handleUpdated} />
             ))}

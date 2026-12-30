@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import type {
   Activity,
   DailyVolume,
@@ -22,7 +22,8 @@ interface DashboardProps {
   data: DashboardData | null;
   loading: boolean;
   syncing: boolean;
-  syncMessage: string | null;
+  syncBanner: { tone: "ok" | "danger"; text: string } | null;
+  onDismissSyncBanner: () => void;
   onSync: () => void;
 }
 
@@ -40,7 +41,7 @@ function readinessHeadline(score: number | null): {
   if (score == null) {
     return {
       title: "No health data yet",
-      subtitle: "Run a sync to pull readiness, sleep, and HRV from Garmin.",
+      subtitle: "Sync Garmin to pull readiness, sleep, and HRV.",
       tone: "neutral",
       fallbackPill: "Waiting for sync",
     };
@@ -48,9 +49,9 @@ function readinessHeadline(score: number | null): {
   if (score >= 75) {
     return {
       title: "Ready for quality work",
-      subtitle: "Recovery markers support threshold or interval training.",
+      subtitle: "Recovery supports threshold or interval sessions.",
       tone: "ok",
-      fallbackPill: "Optimal readiness",
+      fallbackPill: "Optimal",
     };
   }
   if (score >= 50) {
@@ -58,7 +59,7 @@ function readinessHeadline(score: number | null): {
       title: "Steady aerobic day",
       subtitle: "Keep effort controlled and watch heart rate drift.",
       tone: "warn",
-      fallbackPill: "Steady readiness",
+      fallbackPill: "Steady",
     };
   }
   return {
@@ -88,32 +89,38 @@ function ReadinessHero({
   const pct = score != null ? Math.max(0, Math.min(100, score)) : 0;
 
   const rdBase = baselines?.readiness ?? null;
-  const rdWin = windowTag(rdBase?.sample_days);
+  const baselineWin =
+    windowTag(rdBase?.sample_days) ||
+    windowTag(baselines?.sleep_seconds?.sample_days) ||
+    windowTag(baselines?.hrv?.sample_days);
+
   let pillText = hero.fallbackPill;
-  let pillTone: "ok" | "warn" | "low" | "neutral" = hero.tone;
+  let pillClass =
+    hero.tone === "low" ? "danger" : hero.tone === "neutral" ? "" : hero.tone;
 
   if (rdBase) {
     if (Math.abs(rdBase.delta_pct) <= 2) {
-      pillText = `On ${rdWin} baseline`;
-      pillTone = hero.tone;
+      pillText = `On ${baselineWin} baseline`;
     } else {
       const sign = rdBase.delta_pct > 0 ? "+" : "−";
-      pillText = `${sign}${Math.abs(rdBase.delta_pct)}% vs ${rdWin} baseline`;
-      pillTone = rdBase.delta_pct >= 0 ? "ok" : score != null && score < 50 ? "low" : "warn";
+      pillText = `${sign}${Math.abs(rdBase.delta_pct)}% vs ${baselineWin}`;
+      pillClass =
+        rdBase.delta_pct >= 0
+          ? "ok"
+          : score != null && score < 50
+            ? "danger"
+            : "warn";
     }
   }
 
   const sleepBase = baselines?.sleep_seconds ?? null;
   const sleepDeltaStr = sleepBase ? formatSignedMinutes(sleepBase.delta_minutes) : null;
-  const sleepWin = windowTag(sleepBase?.sample_days);
 
   const hrvBase = baselines?.hrv ?? null;
   const hrvDeltaStr = hrvBase ? formatSignedDelta(hrvBase.delta, "ms") : null;
-  const hrvWin = windowTag(hrvBase?.sample_days);
 
   const batBase = baselines?.body_battery ?? null;
   const batDeltaStr = batBase ? formatSignedDelta(batBase.delta) : null;
-  const batWin = windowTag(batBase?.sample_days);
 
   const rangeLow = rdBase ? Math.max(0, Math.min(98, rdBase.range_low)) : null;
   const rangeHigh = rdBase ? Math.max(0, Math.min(100, rdBase.range_high)) : null;
@@ -126,7 +133,7 @@ function ReadinessHero({
     >
       <div className="hero-top-row">
         <div className="hero-copy">
-          <span className={`hero-delta-pill num ${pillTone}`}>{pillText}</span>
+          <span className={`pill num ${pillClass}`.trim()}>{pillText}</span>
           <h1>{hero.title}</h1>
           <p className="hero-sub">{hero.subtitle}</p>
         </div>
@@ -152,7 +159,7 @@ function ReadinessHero({
                 left: `${rangeLow}%`,
                 width: `${Math.max(4, rangeHigh - rangeLow)}%`,
               }}
-              title={`Your ${rdWin} range: ${rangeLow}–${rangeHigh}`}
+              title={`${baselineWin} range: ${rangeLow}–${rangeHigh}`}
             />
           )}
           <div
@@ -160,15 +167,15 @@ function ReadinessHero({
             style={{ width: `${pct}%` }}
           />
         </div>
-        <div className="readiness-rail-ticks num">
-          <span>0</span>
-          <span>
-            {hasRangeBand
-              ? `Your ${rdWin} range: ${rangeLow}–${rangeHigh}`
-              : "50"}
-          </span>
-          <span>100</span>
-        </div>
+
+        {(hasRangeBand || baselineWin) && (
+          <div className="readiness-rail-caption num">
+            <span>
+              {hasRangeBand ? `${baselineWin} range ${rangeLow}–${rangeHigh}` : ""}
+            </span>
+            <span>{baselineWin ? `Deltas vs ${baselineWin} avg` : ""}</span>
+          </div>
+        )}
       </div>
 
       <div className="metric-strip">
@@ -185,9 +192,7 @@ function ReadinessHero({
                     : ""
               }`}
             >
-              {sleepDeltaStr === "On baseline"
-                ? `On ${sleepWin} avg`
-                : `${sleepDeltaStr} vs ${sleepWin}`}
+              {sleepDeltaStr === "On baseline" ? "On avg" : sleepDeltaStr}
             </span>
           )}
         </div>
@@ -207,14 +212,10 @@ function ReadinessHero({
                     : ""
               }`}
             >
-              {hrvDeltaStr === "On baseline"
-                ? `On ${hrvWin} avg`
-                : `${hrvDeltaStr} vs ${hrvWin}`}
+              {hrvDeltaStr === "On baseline" ? "On avg" : hrvDeltaStr}
             </span>
           ) : (
-            hrvStatus && (
-              <span className="metric-delta neutral">{hrvStatus}</span>
-            )
+            hrvStatus && <span className="metric-delta neutral">{hrvStatus}</span>
           )}
         </div>
 
@@ -233,9 +234,7 @@ function ReadinessHero({
                     : ""
               }`}
             >
-              {batDeltaStr === "On baseline"
-                ? `On ${batWin} avg`
-                : `${batDeltaStr} vs ${batWin}`}
+              {batDeltaStr === "On baseline" ? "On avg" : batDeltaStr}
             </span>
           )}
         </div>
@@ -245,9 +244,9 @@ function ReadinessHero({
 }
 
 function HybridLoadChart({ days }: { days: DailyVolume[] }) {
-  const width = 350;
-  const chartTop = 24;
-  const chartBottom = 114;
+  const width = 360;
+  const chartTop = 28;
+  const chartBottom = 116;
   const chartHeight = chartBottom - chartTop;
   const colWidth = width / Math.max(1, days.length);
 
@@ -285,19 +284,11 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
       </div>
 
       <svg
-        viewBox={`0 0 ${width} 156`}
+        viewBox={`0 0 ${width} 160`}
         width="100%"
         role="img"
         aria-label="Last 7 days miles ran compared with daily training readiness"
       >
-        <defs>
-          <linearGradient id="liquidBarGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--chart-bar-top)" stopOpacity="0.78" />
-            <stop offset="100%" stopColor="var(--chart-bar-bottom)" stopOpacity="0.22" />
-          </linearGradient>
-        </defs>
-
-        {/* Subtle reference rules for readiness 50 and 100 */}
         <line
           x1="8"
           y1={chartTop}
@@ -305,7 +296,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           y2={chartTop}
           stroke="var(--chart-grid)"
           strokeWidth="1"
-          strokeDasharray="3 3"
+          strokeDasharray="4 4"
         />
         <line
           x1="8"
@@ -314,18 +305,17 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           y2={chartTop + chartHeight / 2}
           stroke="var(--chart-grid)"
           strokeWidth="1"
-          strokeDasharray="3 3"
+          strokeDasharray="4 4"
         />
         <line
           x1="8"
           y1={chartBottom}
           x2={width - 8}
           y2={chartBottom}
-          stroke="var(--line)"
+          stroke="var(--border-subtle)"
           strokeWidth="1"
         />
 
-        {/* Daily distance capsule bars */}
         {days.map((day, idx) => {
           const cx = idx * colWidth + colWidth / 2;
           const miles = day.distance_m / 1609.344;
@@ -333,8 +323,8 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           const isToday = idx === days.length - 1;
           const barW = 24;
           const barH = hasActivity
-            ? Math.max(10, (miles / maxMiles) * (chartHeight - 6))
-            : 3;
+            ? Math.max(8, (miles / maxMiles) * (chartHeight - 8))
+            : 2;
           const barY = chartBottom - barH;
 
           return (
@@ -344,8 +334,14 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 y={barY}
                 width={barW}
                 height={barH}
-                rx={hasActivity ? 7 : 1.5}
-                fill={hasActivity ? "url(#liquidBarGrad)" : "var(--line)"}
+                rx={hasActivity ? 4 : 1}
+                fill={
+                  !hasActivity
+                    ? "var(--border-subtle)"
+                    : isToday
+                      ? "var(--chart-bar-today)"
+                      : "var(--chart-bar)"
+                }
               >
                 <title>
                   {day.date}: {hasActivity ? `${miles.toFixed(1)} mi` : "Rest day"}
@@ -355,29 +351,27 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 </title>
               </rect>
 
-              {/* Weekday label */}
               <text
                 x={cx}
-                y={131}
+                y={134}
                 textAnchor="middle"
-                fill={isToday ? "var(--ink)" : "var(--muted)"}
-                fontSize="10.5"
+                fill={isToday ? "var(--ink-primary)" : "var(--ink-secondary)"}
+                fontSize="12"
                 fontFamily="var(--font-sans)"
                 fontWeight={isToday ? "700" : "500"}
               >
                 {formatWeekday(day.date)}
               </text>
 
-              {/* Daily miles label */}
               <text
                 x={cx}
-                y={147}
+                y={150}
                 textAnchor="middle"
-                fill={hasActivity ? "var(--ink)" : "var(--chart-muted)"}
-                fontSize="10"
+                fill={hasActivity ? "var(--ink-secondary)" : "var(--ink-tertiary)"}
+                fontSize="11"
                 fontFamily="var(--font-sans)"
                 fontWeight={hasActivity ? "600" : "400"}
-                opacity={hasActivity ? "0.85" : "0.75"}
+                style={{ fontVariantNumeric: "tabular-nums" }}
               >
                 {hasActivity ? miles.toFixed(1) : "—"}
               </text>
@@ -385,28 +379,26 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           );
         })}
 
-        {/* Readiness trend line */}
         {points.length >= 2 && (
           <polyline
             fill="none"
-            stroke="var(--signal)"
-            strokeWidth="2.3"
+            stroke="var(--telemetry)"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
             points={polylinePoints}
           />
         )}
 
-        {/* Readiness markers + crisp numeric scores */}
         {points.map((p) => (
           <g key={`rd-${p.date}`}>
             <circle
               cx={p.x}
               cy={p.y}
-              r={p.isLast ? "4.3" : "3.8"}
-              fill={p.isLast ? "var(--signal)" : "var(--surface-solid)"}
-              stroke={p.isLast ? "var(--surface-solid)" : "var(--signal)"}
-              strokeWidth="2.2"
+              r={p.isLast ? "4.5" : "3.5"}
+              fill={p.isLast ? "var(--telemetry)" : "var(--bg-surface)"}
+              stroke={p.isLast ? "var(--bg-surface)" : "var(--telemetry)"}
+              strokeWidth="2"
             >
               <title>
                 {p.date}: Readiness {p.score}
@@ -414,16 +406,13 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
             </circle>
             <text
               x={p.x}
-              y={Math.max(12, p.y - 9)}
+              y={Math.max(14, p.y - 10)}
               textAnchor="middle"
-              fill="var(--signal)"
-              stroke="var(--surface-solid)"
-              strokeWidth="3.2"
-              strokeLinejoin="round"
-              paintOrder="stroke"
-              fontSize="10"
+              fill="var(--telemetry)"
+              fontSize="11"
               fontFamily="var(--font-sans)"
               fontWeight="700"
+              style={{ fontVariantNumeric: "tabular-nums" }}
             >
               {p.score}
             </text>
@@ -438,7 +427,8 @@ export function Dashboard({
   data,
   loading,
   syncing,
-  syncMessage,
+  syncBanner,
+  onDismissSyncBanner,
   onSync,
 }: DashboardProps) {
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
@@ -447,7 +437,7 @@ export function Dashboard({
     return (
       <div className="empty-state">
         <h3>Loading telemetry</h3>
-        <p>Reading local SQLite cache from the Raspberry Pi.</p>
+        <p>Reading local SQLite cache.</p>
       </div>
     );
   }
@@ -459,16 +449,29 @@ export function Dashboard({
 
   return (
     <div>
-      {syncMessage && <div className="notice-banner pine">{syncMessage}</div>}
-
-      {data && !data.has_garmin_tokens && (
-        <div className="notice-banner signal">
-          Garmin tokens were not found in <code>~/.garminconnect</code>. Run{" "}
-          <code>garmin-mcp-auth</code> once to link your account.
+      {syncBanner && (
+        <div className={`notice-banner ${syncBanner.tone}`} role="status">
+          <span>{syncBanner.text}</span>
+          <button
+            type="button"
+            className="btn-icon btn-icon-ghost"
+            onClick={onDismissSyncBanner}
+            aria-label="Dismiss notification"
+          >
+            <X size={14} strokeWidth={1.75} />
+          </button>
         </div>
       )}
 
-      {/* Hero Centerpiece: Option D+ Apple Liquid Glass Spatial Readiness */}
+      {data && !data.has_garmin_tokens && (
+        <div className="notice-banner danger">
+          <span>
+            Garmin tokens were not found in <code>~/.garminconnect</code>. Run{" "}
+            <code>garmin-mcp-auth</code> once to link your account.
+          </span>
+        </div>
+      )}
+
       <ReadinessHero
         score={health?.readiness_score ?? null}
         sleepSeconds={health?.sleep_seconds}
@@ -478,40 +481,41 @@ export function Dashboard({
         baselines={baselines}
       />
 
-      {/* 7-day Hybrid Readiness vs Miles Chart */}
       <section className="section-block">
         <div className="section-header">
           <h2>Last 7 days</h2>
           <span className="section-meta num">
             {formatMiles(data?.weekly_summary.distance_m)} across{" "}
-            {data?.weekly_summary.activity_count ?? 0} sessions
+            {data?.weekly_summary.activity_count ?? 0}{" "}
+            {(data?.weekly_summary.activity_count ?? 0) === 1 ? "session" : "sessions"}
           </span>
         </div>
 
         <HybridLoadChart days={dailyVolume} />
       </section>
 
-      {/* Recent Activities List */}
       <section className="section-block">
         <div className="section-header">
           <h2>Recent sessions</h2>
-          <span className="section-meta">Tap for splits</span>
+          {activities.length > 0 && (
+            <span className="section-meta num">{activities.length}</span>
+          )}
         </div>
 
         {activities.length === 0 ? (
           <div className="empty-state">
             <h3>No synced sessions yet</h3>
             <p>
-              Tap Sync now to fetch your last 14 days of activities and 7 days of
-              recovery metrics into SQLite.
+              Sync Garmin to fetch your last 14 days of activities and 7 days of
+              recovery metrics.
             </p>
             <button
               type="button"
-              className="btn-primary"
+              className="btn btn-primary"
               disabled={syncing}
               onClick={onSync}
             >
-              {syncing ? "Syncing Garmin data" : "Sync now"}
+              {syncing ? "Syncing..." : "Sync Garmin"}
             </button>
           </div>
         ) : (
@@ -521,31 +525,32 @@ export function Dashboard({
               return (
                 <button
                   type="button"
-                  className="activity-row activity-row-btn"
+                  className="activity-row-btn"
                   key={act.activity_id}
                   onClick={() => setSelectedActivity(act)}
                   aria-haspopup="dialog"
                 >
                   <div className="activity-main">
                     <div className="activity-name">{act.name}</div>
-                    <div className="activity-date num">
-                      {formatShortDate(act.date)}
-                      {act.avg_hr ? `  ${act.avg_hr} bpm` : ""}
+                    <div className="activity-meta num">
+                      <span>{formatShortDate(act.date)}</span>
+                      {act.avg_hr != null && <span>{act.avg_hr} bpm</span>}
                     </div>
                   </div>
                   <div className="activity-stats">
-                    <div>
-                      <div className="activity-primary">
+                    <div className="activity-stat-stack">
+                      <div className="activity-primary num">
                         {act.distance_m > 0
                           ? formatMiles(act.distance_m)
                           : formatDuration(act.duration_s)}
                       </div>
-                      <div className="activity-secondary">
+                      <div className="activity-secondary num">
                         {pace ?? formatDuration(act.duration_s)}
                       </div>
                     </div>
                     <ChevronRight
                       size={16}
+                      strokeWidth={1.75}
                       className="activity-chevron"
                       aria-hidden="true"
                     />

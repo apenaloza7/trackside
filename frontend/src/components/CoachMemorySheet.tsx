@@ -28,18 +28,15 @@ interface CoachMemorySheetProps {
   onClose: () => void;
 }
 
-function sourceLabel(source: string): string {
-  if (source === "coach") return "Coach";
-  if (source === "user") return "Manual";
-  if (source === "revert") return "Undo";
-  if (source === "initial") return "Initial";
-  return source;
+function sourceMeta(source: string): { label: string; tone: string } {
+  if (source === "coach") return { label: "Coach", tone: "ok" };
+  if (source === "user") return { label: "Manual", tone: "" };
+  if (source === "revert") return { label: "Undo", tone: "warn" };
+  if (source === "initial") return { label: "Initial", tone: "" };
+  return { label: source, tone: "" };
 }
 
-export function CoachMemorySheet({
-  open,
-  onClose,
-}: CoachMemorySheetProps) {
+export function CoachMemorySheet({ open, onClose }: CoachMemorySheetProps) {
   const [tab, setTab] = useState<MemoryTab>("memory");
   const [data, setData] = useState<CoachMemoryResponse | null>(null);
   const [draft, setDraft] = useState("");
@@ -78,8 +75,13 @@ export function CoachMemorySheet({
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -135,76 +137,89 @@ export function CoachMemorySheet({
 
   return (
     <div
-      className="thread-backdrop"
+      className="sheet-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="thread-sheet memory-sheet"
+        className="sheet-panel"
         role="dialog"
         aria-modal="true"
         aria-label="Coach Memory and Running Digest"
       >
-        <div className="thread-sheet-head">
-          <div className="thread-sheet-title-group">
-            <BookOpen size={16} />
-            <h2>Coach Memory</h2>
-            {data?.updated_at && (
-              <span className="memory-updated-stamp">
-                {formatRelativeTime(data.updated_at)}
-              </span>
-            )}
+        <div className="sheet-handle-wrap" aria-hidden="true">
+          <span className="sheet-handle" />
+        </div>
+
+        <header className="sheet-header">
+          <div className="sheet-title-group">
+            <BookOpen size={16} strokeWidth={1.75} />
+            <div className="sheet-title-stack">
+              <h2 className="sheet-title">Coach memory</h2>
+              {data?.updated_at && (
+                <span className="sheet-subtitle">
+                  {formatRelativeTime(data.updated_at).replace(/^Synced /, "Updated ")}
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
-            className="thread-icon-btn"
+            className="btn-icon"
             onClick={onClose}
             aria-label="Close coach memory"
           >
-            <X size={18} />
+            <X size={18} strokeWidth={1.75} />
           </button>
+        </header>
+
+        <div className="sheet-subheader">
+          <div className="segmented block" role="tablist" aria-label="Memory view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "memory"}
+              className={tab === "memory" ? "active" : ""}
+              onClick={() => setTab("memory")}
+            >
+              <BookOpen size={14} strokeWidth={1.75} />
+              <span>Memory</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "digest"}
+              className={tab === "digest" ? "active" : ""}
+              onClick={() => setTab("digest")}
+            >
+              <Activity size={14} strokeWidth={1.75} />
+              <span>Running digest</span>
+              {digest && <span className="pill ok num">{digest.run_count}</span>}
+            </button>
+          </div>
         </div>
 
-        <div className="memory-tabs">
-          <button
-            type="button"
-            className={`memory-tab ${tab === "memory" ? "active" : ""}`}
-            onClick={() => setTab("memory")}
-          >
-            <BookOpen size={14} />
-            <span>Memory</span>
-          </button>
-          <button
-            type="button"
-            className={`memory-tab ${tab === "digest" ? "active" : ""}`}
-            onClick={() => setTab("digest")}
-          >
-            <Activity size={14} />
-            <span>Running Digest</span>
-            {digest && (
-              <span className="thread-count-pill num">{digest.run_count} runs</span>
-            )}
-          </button>
-        </div>
+        <div className="sheet-body">
+          {error && (
+            <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+              <span>{error}</span>
+            </div>
+          )}
+          {notice && (
+            <div className="notice-banner ok" style={{ marginBottom: 0 }}>
+              <span>{notice}</span>
+            </div>
+          )}
 
-        {error && (
-          <div className="notice-banner signal memory-sheet-banner">{error}</div>
-        )}
-        {notice && (
-          <div className="notice-banner pine memory-sheet-banner">{notice}</div>
-        )}
-
-        <div className="memory-sheet-body">
           {loading && !data ? (
-            <div className="memory-loading">Loading coach memory...</div>
+            <div className="sheet-loading">Loading coach memory...</div>
           ) : tab === "memory" ? (
             <>
               <p className="memory-help">
-                Persistent notes cached across all threads. Add goals, paces, schedule,
-                or niggles here — or tell Coach in chat and it will update sections
-                automatically.
+                Persistent notes shared across every coaching thread. Edit goals,
+                paces, or niggles here, or mention them in chat for automatic updates.
               </p>
 
               <textarea
@@ -217,9 +232,9 @@ export function CoachMemorySheet({
               />
 
               <div className="memory-editor-meta">
-                <span className={`num ${overLimit ? "text-signal" : ""}`}>
-                  {draft.length.toLocaleString()} / {maxChars.toLocaleString()} chars · ~
-                  {approxTokens} tok
+                <span className={`num ${overLimit ? "text-danger" : ""}`}>
+                  {draft.length.toLocaleString()} / {maxChars.toLocaleString()} chars (~
+                  {approxTokens} tok)
                 </span>
                 {isDirty && <span className="memory-unsaved-tag">Unsaved changes</span>}
               </div>
@@ -228,17 +243,17 @@ export function CoachMemorySheet({
                 <div className="memory-actions-left">
                   <button
                     type="button"
-                    className="btn-primary memory-btn"
+                    className="btn btn-primary btn-sm"
                     disabled={!isDirty || overLimit || saving}
                     onClick={handleSave}
                   >
-                    <Check size={14} />
+                    <Check size={14} strokeWidth={1.75} />
                     <span>{saving ? "Saving..." : "Save"}</span>
                   </button>
                   {isDirty && (
                     <button
                       type="button"
-                      className="btn-ghost memory-btn"
+                      className="btn btn-ghost btn-sm"
                       disabled={saving}
                       onClick={() => {
                         if (data) setDraft(data.content);
@@ -253,12 +268,12 @@ export function CoachMemorySheet({
                 {previousRev && (
                   <button
                     type="button"
-                    className="btn-ghost memory-btn"
+                    className="btn btn-secondary btn-sm"
                     disabled={saving || revertingId !== null}
                     onClick={() => handleRevert(previousRev.id)}
                     title={`Undo last change (${previousRev.reason || "previous snapshot"})`}
                   >
-                    <RotateCcw size={13} />
+                    <RotateCcw size={14} strokeWidth={1.75} />
                     <span>Undo last</span>
                   </button>
                 )}
@@ -268,55 +283,58 @@ export function CoachMemorySheet({
                 <div className="memory-history-box">
                   <button
                     type="button"
-                    className="thread-archived-toggle"
+                    className="disclosure-toggle"
                     onClick={() => setShowHistory((v) => !v)}
                     aria-expanded={showHistory}
                   >
                     {showHistory ? (
-                      <ChevronDown size={15} />
+                      <ChevronDown size={16} strokeWidth={1.75} />
                     ) : (
-                      <ChevronRight size={15} />
+                      <ChevronRight size={16} strokeWidth={1.75} />
                     )}
-                    <History size={13} />
+                    <History size={14} strokeWidth={1.75} />
                     <span>Edit history ({revisions.length})</span>
                   </button>
 
                   {showHistory && (
                     <div className="memory-rev-list">
-                      {revisions.map((rev, idx) => (
-                        <div key={rev.id} className="memory-rev-row">
-                          <div className="memory-rev-info">
-                            <div className="memory-rev-top">
-                              <span className={`memory-src-pill ${rev.source}`}>
-                                {sourceLabel(rev.source)}
-                              </span>
-                              {rev.section && (
-                                <span className="memory-rev-section">
-                                  {rev.section}
+                      {revisions.map((rev, idx) => {
+                        const src = sourceMeta(rev.source);
+                        return (
+                          <div key={rev.id} className="memory-rev-row">
+                            <div className="memory-rev-info">
+                              <div className="memory-rev-top">
+                                <span className={`pill ${src.tone}`.trim()}>
+                                  {src.label}
                                 </span>
+                                {rev.section && (
+                                  <span className="memory-rev-section">
+                                    {rev.section}
+                                  </span>
+                                )}
+                                <span className="memory-rev-time">
+                                  {formatRelativeTime(rev.created_at).replace(/^Synced /, "")}
+                                </span>
+                              </div>
+                              {rev.reason && (
+                                <div className="memory-rev-reason">{rev.reason}</div>
                               )}
-                              <span className="memory-rev-time">
-                                {formatRelativeTime(rev.created_at)}
-                              </span>
                             </div>
-                            {rev.reason && (
-                              <div className="memory-rev-reason">{rev.reason}</div>
+                            {idx === 0 ? (
+                              <span className="pill ok">Current</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={revertingId !== null || saving}
+                                onClick={() => handleRevert(rev.id)}
+                              >
+                                {revertingId === rev.id ? "..." : "Restore"}
+                              </button>
                             )}
                           </div>
-                          {idx === 0 ? (
-                            <span className="memory-current-tag">Current</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn-ghost thread-mini-btn"
-                              disabled={revertingId !== null || saving}
-                              onClick={() => handleRevert(rev.id)}
-                            >
-                              {revertingId === rev.id ? "..." : "Restore"}
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -326,7 +344,7 @@ export function CoachMemorySheet({
             <>
               <div className="digest-stats-strip">
                 <div className="digest-stat-chip">
-                  <span className="digest-stat-label">Local window</span>
+                  <span className="digest-stat-label">Window</span>
                   <span className="digest-stat-val num">
                     {digest?.span_days ? `${digest.span_days}d` : "—"}
                   </span>
@@ -361,14 +379,14 @@ export function CoachMemorySheet({
                 )}
               </div>
 
-              <div className="digest-actions-row">
+              <div className="memory-actions-row">
                 <button
                   type="button"
-                  className="btn-ghost memory-btn"
+                  className="btn btn-secondary btn-sm"
                   disabled={loading}
                   onClick={() => void loadMemory()}
                 >
-                  <RefreshCw size={13} className={loading ? "spin" : ""} />
+                  <RefreshCw size={14} strokeWidth={1.75} className={loading ? "spin" : ""} />
                   <span>Refresh</span>
                 </button>
               </div>

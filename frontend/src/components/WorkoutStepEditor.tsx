@@ -457,7 +457,7 @@ function RepeatGroupBlock({
     <div className="step-repeat-group">
       <div className="step-repeat-header">
         <div className="step-repeat-title">
-          <Repeat size={13} />
+          <Repeat size={14} strokeWidth={1.75} />
           <span className="repeat-count-badge num">{group.reps}×</span>
           <span className="repeat-label">Repeat</span>
         </div>
@@ -471,7 +471,7 @@ function RepeatGroupBlock({
               aria-label="Decrease repeats"
               onClick={() => onRepeatChange(group.id, Math.max(1, group.reps - 1))}
             >
-              <Minus size={12} />
+              <Minus size={14} strokeWidth={1.75} />
             </button>
             <input
               type="number"
@@ -495,7 +495,7 @@ function RepeatGroupBlock({
               aria-label="Increase repeats"
               onClick={() => onRepeatChange(group.id, Math.min(99, group.reps + 1))}
             >
-              <Plus size={12} />
+              <Plus size={14} strokeWidth={1.75} />
             </button>
           </div>
         )}

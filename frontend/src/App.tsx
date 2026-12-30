@@ -16,13 +16,18 @@ import { useTheme } from "./utils/theme";
 
 type Tab = "today" | "coach" | "workouts";
 
+interface SyncBanner {
+  tone: "ok" | "danger";
+  text: string;
+}
+
 export function App() {
   const { theme, toggleTheme } = useTheme();
   const [tab, setTab] = useState<Tab>("today");
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [syncBanner, setSyncBanner] = useState<SyncBanner | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [systemHealth, setSystemHealth] = useState<HealthLevel | null>(null);
 
@@ -39,20 +44,32 @@ export function App() {
     loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (!syncBanner || syncBanner.tone === "danger") return;
+    const timer = window.setTimeout(() => setSyncBanner(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [syncBanner]);
+
   async function handleSync() {
     if (syncing) return;
     setSyncing(true);
-    setSyncMessage(null);
+    setSyncBanner(null);
     try {
       const run = await triggerManualSync();
       await loadDashboard();
-      setSyncMessage(
-        run.status === "error"
-          ? `Sync failed: ${run.details}`
-          : run.details || `Sync finished (${run.items_added} new).`
-      );
+      if (run.status === "error") {
+        setSyncBanner({ tone: "danger", text: `Sync failed: ${run.details}` });
+      } else {
+        setSyncBanner({
+          tone: "ok",
+          text: run.details || `Sync finished (${run.items_added} new).`,
+        });
+      }
     } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : "Sync failed.");
+      setSyncBanner({
+        tone: "danger",
+        text: err instanceof Error ? err.message : "Sync failed.",
+      });
     } finally {
       setSyncing(false);
     }
@@ -84,14 +101,18 @@ export function App() {
         <div className="topbar-actions">
           <button
             type="button"
-            className="btn-theme"
+            className="btn-icon"
             onClick={toggleTheme}
             aria-label={
               theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
             }
             title={theme === "dark" ? "Light mode" : "Dark mode"}
           >
-            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+            {theme === "dark" ? (
+              <Sun size={16} strokeWidth={1.75} />
+            ) : (
+              <Moon size={16} strokeWidth={1.75} />
+            )}
           </button>
           <button
             type="button"
@@ -102,7 +123,7 @@ export function App() {
             title="System Status"
           >
             <span className={`status-dot ${derivedHealth}`} aria-hidden="true" />
-            <span className="status-btn-label">Ops</span>
+            <span className="status-btn-label">Status</span>
           </button>
           <SyncButton syncing={syncing} onSync={handleSync} />
         </div>
@@ -114,7 +135,8 @@ export function App() {
             data={dashboard}
             loading={loading}
             syncing={syncing}
-            syncMessage={syncMessage}
+            syncBanner={syncBanner}
+            onDismissSyncBanner={() => setSyncBanner(null)}
             onSync={handleSync}
           />
         )}
@@ -131,29 +153,32 @@ export function App() {
         <button
           type="button"
           className={`nav-item ${tab === "today" ? "active" : ""}`}
+          aria-current={tab === "today" ? "page" : undefined}
           onClick={() => setTab("today")}
         >
-          <Activity size={17} />
+          <Activity size={18} strokeWidth={1.75} />
           <span>Today</span>
         </button>
 
         <button
           type="button"
           className={`nav-item ${tab === "coach" ? "active" : ""}`}
+          aria-current={tab === "coach" ? "page" : undefined}
           onClick={() => setTab("coach")}
         >
-          <MessageSquare size={17} />
+          <MessageSquare size={18} strokeWidth={1.75} />
           <span>Coach</span>
         </button>
 
         <button
           type="button"
           className={`nav-item ${tab === "workouts" ? "active" : ""}`}
+          aria-current={tab === "workouts" ? "page" : undefined}
           onClick={() => setTab("workouts")}
         >
-          <Dumbbell size={17} />
+          <Dumbbell size={18} strokeWidth={1.75} />
           <span>Workouts</span>
-          {pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}
+          {pendingCount > 0 && <span className="nav-badge num">{pendingCount}</span>}
         </button>
       </nav>
 

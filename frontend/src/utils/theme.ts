@@ -5,8 +5,8 @@ export type Theme = "light" | "dark";
 export const THEME_STORAGE_KEY = "garmindash.theme";
 
 const THEME_META_COLOR: Record<Theme, string> = {
-  light: "#EAF0F7",
-  dark: "#0B1019",
+  light: "#F4F6F8",
+  dark: "#0B0F14",
 };
 
 function getSystemTheme(): Theme {

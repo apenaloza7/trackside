@@ -48,7 +48,7 @@ function HrZoneChart({ zones }: { zones: ActivityHrZone[] }) {
   return (
     <div className="hr-zones-list" role="list" aria-label="Heart rate zones breakdown">
       {zones.map((z) => {
-        const barColor = ZONE_COLORS[z.zone] ?? "var(--pine-solid)";
+        const barColor = ZONE_COLORS[z.zone] ?? "var(--accent)";
         const widthPct = z.seconds > 0 ? Math.max(3, (z.percentage / maxPct) * 100) : 0;
         const bounds = formatZoneBounds(z);
 
@@ -113,7 +113,6 @@ function SplitsTable({ splits }: { splits: ActivitySplit[] }) {
         </thead>
         <tbody>
           {splits.map((s) => {
-            // Higher bar = faster split (lower seconds per mile)
             let barRatio = 0;
             if (s.pace_s_per_mi != null && fastest != null && slowest != null) {
               barRatio =
@@ -132,7 +131,7 @@ function SplitsTable({ splits }: { splits: ActivitySplit[] }) {
                     {s.distance_mi != null ? `${s.distance_mi.toFixed(2)}` : "—"}
                   </td>
                 )}
-                <td className="num align-right pace-cell">
+                <td className="num align-right">
                   <div className="pace-cell-inner">
                     <span>
                       {s.pace_s_per_mi != null
@@ -284,57 +283,56 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
 
   return (
     <div
-      className="drawer-backdrop"
+      className="sheet-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="drawer-sheet"
+        className="sheet-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="activity-drawer-title"
       >
-        <div className="drawer-handle-wrap" aria-hidden="true">
-          <span className="drawer-handle" />
+        <div className="sheet-handle-wrap" aria-hidden="true">
+          <span className="sheet-handle" />
         </div>
 
-        <header className="drawer-header">
-          <div className="drawer-title-group">
-            <div className="drawer-kicker">
-              <span className="drawer-sport-pill">{formatSportLabel(sportType)}</span>
-              <span className="drawer-date">{formatLongDate(dateStr)}</span>
+        <header className="sheet-header align-top">
+          <div className="sheet-title-stack">
+            <div className="sheet-subtitle">
+              <span className="pill ok">{formatSportLabel(sportType)}</span>
+              <span>{formatLongDate(dateStr)}</span>
             </div>
-            <h2 id="activity-drawer-title" className="drawer-title">
+            <h2 id="activity-drawer-title" className="sheet-title">
               {title}
             </h2>
           </div>
 
-          <div className="drawer-header-actions">
+          <div className="sheet-header-actions">
             <button
               type="button"
-              className="drawer-icon-btn"
+              className="btn-icon"
               onClick={() => loadDetails(activity.activity_id, true)}
               disabled={loading || refreshing}
               title="Refresh details from Garmin"
               aria-label="Refresh details from Garmin"
             >
-              <RefreshCw size={16} className={refreshing ? "spin" : ""} />
+              <RefreshCw size={16} strokeWidth={1.75} className={refreshing ? "spin" : ""} />
             </button>
             <button
               type="button"
-              className="drawer-icon-btn"
+              className="btn-icon"
               onClick={onClose}
               title="Close details"
               aria-label="Close activity details"
             >
-              <X size={18} />
+              <X size={18} strokeWidth={1.75} />
             </button>
           </div>
         </header>
 
-        {/* Primary telemetry strip */}
         <div className="drawer-hero-strip">
           <div className="drawer-hero-stat">
             <span className="drawer-stat-label">Distance</span>
@@ -347,22 +345,27 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
             <span className="drawer-stat-val num">{formatDuration(durationS)}</span>
           </div>
           <div className="drawer-hero-stat">
-            <span className="drawer-stat-label">Avg Pace</span>
+            <span className="drawer-stat-label">Avg pace</span>
             <span className="drawer-stat-val num">{paceLabel}</span>
           </div>
         </div>
 
-        <div className="drawer-body">
-          {error && <div className="drawer-notice signal">{error}</div>}
+        <div className="sheet-body">
+          {error && (
+            <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+              <span>{error}</span>
+            </div>
+          )}
           {!error && details?.message && (
-            <div className="drawer-notice">{details.message}</div>
+            <div className="notice-banner" style={{ marginBottom: 0 }}>
+              <span>{details.message}</span>
+            </div>
           )}
 
           {loading ? (
             <DrawerSkeleton />
           ) : (
             <>
-              {/* Key Metrics Grid */}
               <section className="drawer-section">
                 <div className="drawer-metrics-grid">
                   <div className="drawer-metric-card">
@@ -380,7 +383,7 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
                     </span>
                   </div>
                   <div className="drawer-metric-card">
-                    <span className="drawer-metric-label">Elev Gain</span>
+                    <span className="drawer-metric-label">Elevation gain</span>
                     <span className="drawer-metric-value num">
                       {formatElevationFeet(elevGainM)}
                     </span>
@@ -422,10 +425,9 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
                 )}
               </section>
 
-              {/* HR Zone Breakdown */}
               <section className="drawer-section">
                 <div className="drawer-section-head">
-                  <h3>Heart Rate Zones</h3>
+                  <h3>Heart rate zones</h3>
                   <span className="drawer-section-meta">Zones 1–5</span>
                 </div>
                 {hasActiveZones ? (
@@ -437,7 +439,6 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
                 )}
               </section>
 
-              {/* Mile Splits */}
               <section className="drawer-section">
                 <div className="drawer-section-head">
                   <h3>Splits</h3>
@@ -455,20 +456,20 @@ export function ActivityDetailDrawer({ activity, onClose }: ActivityDetailDrawer
                   </p>
                 )}
               </section>
-
-              {details && (
-                <footer className="drawer-footer">
-                  <span>{sourceLabel}</span>
-                  {details.fetched_at && (
-                    <span className="num">
-                      {formatRelativeTime(details.fetched_at).replace(/^Synced /, "Updated ")}
-                    </span>
-                  )}
-                </footer>
-              )}
             </>
           )}
         </div>
+
+        {details && (
+          <footer className="sheet-footer">
+            <span>{sourceLabel}</span>
+            {details.fetched_at && (
+              <span className="num">
+                {formatRelativeTime(details.fetched_at).replace(/^Synced /, "Updated ")}
+              </span>
+            )}
+          </footer>
+        )}
       </div>
     </div>
   );

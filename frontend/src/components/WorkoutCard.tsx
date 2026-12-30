@@ -15,7 +15,7 @@ import {
   updateWorkoutDraft,
   type WorkoutItem,
 } from "../api/client";
-import { formatShortDate } from "../utils/format";
+import { formatLongDate } from "../utils/format";
 import { WorkoutStepEditor } from "./WorkoutStepEditor";
 
 interface WorkoutCardProps {
@@ -32,6 +32,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
   );
   const [showJson, setShowJson] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [busyMode, setBusyMode] = useState<null | "save" | "push" | "reject">(null);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(workout.error_message);
@@ -39,7 +40,6 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
   const isDraft = workout.status === "draft" || workout.status === "failed";
   const busy = busyMode !== null;
 
-  // Keep local state in sync when workout prop updates externally
   useEffect(() => {
     if (!editing) {
       setName(workout.name);
@@ -65,6 +65,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
     setScheduledDate(workout.scheduled_date ?? "");
     setDraftPayload(workout.payload);
     setEditing(false);
+    setConfirmDiscard(false);
     setError(null);
   }
 
@@ -101,6 +102,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
   async function handleApprove() {
     setBusyMode("push");
     setError(null);
+    setConfirmDiscard(false);
     try {
       if (hasChanges) {
         await persistEdits();
@@ -122,6 +124,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
       const res = await rejectWorkout(workout.id);
       onUpdated(res.workout);
       setEditing(false);
+      setConfirmDiscard(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not discard draft.");
     } finally {
@@ -129,60 +132,52 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
     }
   }
 
-  const statusText: Record<WorkoutItem["status"], string> = {
-    draft: "Needs approval",
-    approved: "Pushing",
-    pushed: "On Garmin Connect",
-    rejected: "Discarded",
-    failed: "Push failed",
+  const statusMeta: Record<WorkoutItem["status"], { label: string; tone: string }> = {
+    draft: { label: "Needs approval", tone: "telemetry" },
+    approved: { label: "Pushing", tone: "telemetry" },
+    pushed: { label: "On Garmin Connect", tone: "ok" },
+    rejected: { label: "Discarded", tone: "" },
+    failed: { label: "Push failed", tone: "danger" },
   };
 
   const activeDate = editing ? scheduledDate : workout.scheduled_date ?? "";
   const shownPayload = editing ? draftPayload : workout.payload;
+  const statusInfo = statusMeta[workout.status];
 
   return (
-    <article className={`workout-card ${isDraft ? "draft" : ""}${editing ? " editing" : ""}`}>
+    <article className="workout-card">
       <div className="workout-card-head">
         <h3 className="workout-title">{editing ? name || workout.name : workout.name}</h3>
-        <span className={`status-tag ${workout.status}`}>{statusText[workout.status]}</span>
+        <span className={`pill ${statusInfo.tone}`.trim()}>{statusInfo.label}</span>
       </div>
 
       <div className="workout-meta-strip">
         {activeDate ? (
-          <span className="workout-date-chip">
-            <Calendar size={12} />
-            <span>{formatShortDate(activeDate)}</span>
-            <span className="num muted">({activeDate})</span>
+          <span className="pill ok">
+            <Calendar size={14} strokeWidth={1.75} />
+            <span>{formatLongDate(activeDate)}</span>
           </span>
         ) : (
           isDraft && (
-            <span className="workout-date-chip unscheduled">
-              <Calendar size={12} />
+            <span className="pill">
+              <Calendar size={14} strokeWidth={1.75} />
               <span>Unscheduled</span>
             </span>
           )
         )}
 
-        {workout.garmin_id && (
-          <span className="workout-meta-pill num">ID {workout.garmin_id}</span>
-        )}
-
-        {hasChanges && editing && (
-          <span className="workout-dirty-pill">Unsaved edits</span>
-        )}
+        {hasChanges && editing && <span className="pill warn">Unsaved edits</span>}
 
         {justSaved && !editing && (
-          <span className="workout-saved-pill">
-            <Check size={12} />
-            Saved
+          <span className="pill ok">
+            <Check size={14} strokeWidth={1.75} />
+            <span>Saved</span>
           </span>
         )}
       </div>
 
-      {!editing && (workout.description || workout.tool_name) && (
-        <p className="workout-desc">
-          {workout.description || `Action: ${workout.tool_name}`}
-        </p>
+      {!editing && workout.description && (
+        <p className="workout-desc">{workout.description}</p>
       )}
 
       {editing && isDraft && (
@@ -191,6 +186,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
             <span className="workout-field-label">Title</span>
             <input
               type="text"
+              className="field-input field-input-sm"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Workout title"
@@ -199,12 +195,13 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
           </label>
 
           <label className="workout-field">
-            <span className="workout-field-label">Description</span>
+            <span className="workout-field-label">Notes</span>
             <input
               type="text"
+              className="field-input field-input-sm"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional notes or summary"
+              placeholder="Optional summary"
               aria-label="Workout description"
             />
           </label>
@@ -214,6 +211,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
             <div className="workout-date-input-row">
               <input
                 type="date"
+                className="field-input field-input-sm"
                 value={scheduledDate}
                 onChange={(e) => setScheduledDate(e.target.value)}
                 aria-label="Scheduled date"
@@ -221,12 +219,12 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
               {scheduledDate && (
                 <button
                   type="button"
-                  className="btn-icon-clear"
+                  className="btn-icon"
                   onClick={() => setScheduledDate("")}
                   aria-label="Clear scheduled date"
                   title="Clear scheduled date"
                 >
-                  <X size={14} />
+                  <X size={14} strokeWidth={1.75} />
                 </button>
               )}
             </div>
@@ -246,8 +244,8 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
       )}
 
       {error && (
-        <div className="notice-banner signal" style={{ marginBottom: 10 }}>
-          {error}
+        <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+          <span>{error}</span>
         </div>
       )}
 
@@ -256,11 +254,11 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
           <>
             <button
               type="button"
-              className="btn-signal"
+              className="btn btn-primary btn-sm"
               disabled={busy}
               onClick={handleApprove}
             >
-              <Send size={14} />
+              <Send size={14} strokeWidth={1.75} />
               <span>{busyMode === "push" ? "Pushing..." : "Push to watch"}</span>
             </button>
 
@@ -269,17 +267,17 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
                 {hasChanges && (
                   <button
                     type="button"
-                    className="btn-primary"
+                    className="btn btn-secondary btn-sm"
                     disabled={busy}
                     onClick={handleSave}
                   >
-                    <Save size={14} />
+                    <Save size={14} strokeWidth={1.75} />
                     <span>{busyMode === "save" ? "Saving..." : "Save"}</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  className="btn-ghost"
+                  className="btn btn-ghost btn-sm"
                   disabled={busy}
                   onClick={resetDraft}
                 >
@@ -289,45 +287,63 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
             ) : (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn btn-secondary btn-sm"
                 disabled={busy}
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  setEditing(true);
+                }}
               >
-                <Pencil size={13} />
+                <Pencil size={14} strokeWidth={1.75} />
                 <span>Edit</span>
               </button>
             )}
 
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={busy}
-              onClick={handleReject}
-            >
-              <Trash2 size={14} />
-              <span>Discard</span>
-            </button>
+            {confirmDiscard ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={busy}
+                  onClick={handleReject}
+                >
+                  {busyMode === "reject" ? "Discarding..." : "Confirm discard"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy}
+                  onClick={() => setConfirmDiscard(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger-ghost btn-sm"
+                disabled={busy}
+                onClick={() => setConfirmDiscard(true)}
+              >
+                <Trash2 size={14} strokeWidth={1.75} />
+                <span>Discard</span>
+              </button>
+            )}
           </>
         )}
 
-        {workout.status === "pushed" && (
-          <span
-            className="section-meta"
-            style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+        <div className="workout-actions-spacer">
+          <button
+            type="button"
+            className="btn-icon btn-icon-ghost"
+            onClick={() => setShowJson((v) => !v)}
+            aria-expanded={showJson}
+            aria-label={showJson ? "Hide raw JSON" : "Inspect raw JSON"}
+            title={showJson ? "Hide JSON" : "Inspect JSON"}
           >
-            <Check size={14} color="var(--pine)" />
-            Watch pulls on next sync
-          </span>
-        )}
-
-        <button
-          type="button"
-          className="btn-ghost workout-json-toggle"
-          onClick={() => setShowJson((v) => !v)}
-        >
-          <Code2 size={13} />
-          <span>{showJson ? "Hide JSON" : "Raw JSON"}</span>
-        </button>
+            <Code2 size={16} strokeWidth={1.75} />
+          </button>
+        </div>
       </div>
     </article>
   );

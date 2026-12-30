@@ -147,7 +147,6 @@ export function SystemStatusSheet({
     }
   }, [open, loadStatus]);
 
-  // Refresh sheet automatically when a sync finishes while open
   useEffect(() => {
     if (prevSyncingRef.current && !syncing && open) {
       loadStatus();
@@ -209,7 +208,7 @@ export function SystemStatusSheet({
       ? "ok"
       : garmin?.health === "degraded"
         ? "warn"
-        : "error";
+        : "danger";
 
   const garminBadgeText =
     garmin?.health === "healthy"
@@ -227,64 +226,74 @@ export function SystemStatusSheet({
       }}
     >
       <section
-        className="ops-sheet"
+        className="sheet-panel"
         role="dialog"
         aria-modal="true"
         aria-label="System Status"
       >
-        <div className="ops-sheet-handle" aria-hidden="true" />
+        <div className="sheet-handle-wrap" aria-hidden="true">
+          <span className="sheet-handle" />
+        </div>
 
-        <header className="ops-sheet-header">
-          <div className="ops-sheet-title-group">
+        <header className="sheet-header">
+          <div className="sheet-title-group">
             <span className={`status-dot ${data ? overall : "muted"}`} aria-hidden="true" />
-            <div>
-              <h2 className="ops-sheet-title">System Status</h2>
-              <div className="ops-sheet-sub">
-                {data
-                  ? `${data.runtime.hostname} · Checked ${formatAgeAgo(data.checked_at)}`
-                  : "Pi Ops & Observability"}
+            <div className="sheet-title-stack">
+              <h2 className="sheet-title">System status</h2>
+              <div className="sheet-subtitle">
+                {data ? (
+                  <>
+                    <span>{data.runtime.hostname}</span>
+                    <span>Checked {formatAgeAgo(data.checked_at)}</span>
+                  </>
+                ) : (
+                  <span>Runtime &amp; sync health</span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="ops-sheet-actions">
+          <div className="sheet-header-actions">
             <button
               type="button"
-              className="ops-icon-btn"
+              className="btn-icon"
               onClick={loadStatus}
               disabled={loading}
               aria-label="Refresh system status"
               title="Refresh"
             >
-              <RefreshCw size={15} className={loading ? "spin" : ""} />
+              <RefreshCw size={16} strokeWidth={1.75} className={loading ? "spin" : ""} />
             </button>
             <button
               type="button"
-              className="ops-icon-btn"
+              className="btn-icon"
               onClick={onClose}
               aria-label="Close system status"
               title="Close"
             >
-              <X size={16} />
+              <X size={18} strokeWidth={1.75} />
             </button>
           </div>
         </header>
 
-        <div className="ops-sheet-body">
-          {error && <div className="notice-banner signal">{error}</div>}
+        <div className="sheet-body">
+          {error && (
+            <div className="notice-banner danger" style={{ marginBottom: 0 }}>
+              <span>{error}</span>
+            </div>
+          )}
 
           {!data && loading && (
-            <div className="ops-loading">Loading runtime telemetry…</div>
+            <div className="sheet-loading">Loading runtime telemetry...</div>
           )}
 
           {data && runtime && garmin && syncInfo && spend && curMonth && (
             <>
-              {/* 1. Runtime & PM2 Uptime */}
               <details className="ops-section" open>
                 <summary className="ops-section-summary">
                   <span className="ops-section-title">
-                    <Cpu size={14} />
-                    Runtime &amp; PM2 Uptime
+                    <Cpu size={16} strokeWidth={1.75} />
+                    Runtime &amp; PM2
                   </span>
                   <span className="ops-summary-right">
                     <span className="ops-summary-meta num">
@@ -292,7 +301,7 @@ export function SystemStatusSheet({
                         ? `${runtime.pm2_processes.length} PM2`
                         : `Up ${formatUptime(runtime.uptime_seconds)}`}
                     </span>
-                    <ChevronDown size={14} className="ops-chevron" />
+                    <ChevronDown size={16} strokeWidth={1.75} className="ops-chevron" />
                   </span>
                 </summary>
 
@@ -305,9 +314,9 @@ export function SystemStatusSheet({
                           proc.status === "online"
                             ? "ok"
                             : proc.status === "errored"
-                              ? "error"
+                              ? "danger"
                               : isCronWorker && proc.status === "stopped"
-                                ? "muted"
+                                ? ""
                                 : "warn";
                         const statusLabel =
                           isCronWorker && proc.status === "stopped"
@@ -316,32 +325,28 @@ export function SystemStatusSheet({
 
                         return (
                           <div key={`${proc.name}-${proc.pm_id ?? "x"}`} className="ops-row">
-                            <div className="ops-row-main">
-                              <div className="ops-row-title-line">
-                                <span className="ops-mono-name">{proc.name}</span>
-                                <span className={`ops-pill ${statusClass}`}>{statusLabel}</span>
-                              </div>
-                              <div className="ops-row-meta">
-                                {proc.uptime_seconds != null ? (
-                                  <span>
-                                    Up <strong className="num">{formatUptime(proc.uptime_seconds)}</strong>
-                                  </span>
-                                ) : proc.cron_restart ? (
-                                  <span className="num">cron {proc.cron_restart}</span>
-                                ) : (
-                                  <span>Offline</span>
-                                )}
-                                <span>·</span>
+                            <div className="ops-row-title-line">
+                              <span className="ops-mono-name">{proc.name}</span>
+                              <span className={`pill ${statusClass}`.trim()}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <div className="ops-row-meta">
+                              {proc.uptime_seconds != null ? (
                                 <span>
-                                  <strong className="num">{proc.restarts}</strong> restarts
+                                  Up <strong className="num">{formatUptime(proc.uptime_seconds)}</strong>
                                 </span>
-                                {proc.memory_mb != null && (
-                                  <>
-                                    <span>·</span>
-                                    <span className="num">{proc.memory_mb} MB</span>
-                                  </>
-                                )}
-                              </div>
+                              ) : proc.cron_restart ? (
+                                <span className="num">cron {proc.cron_restart}</span>
+                              ) : (
+                                <span>Offline</span>
+                              )}
+                              <span>
+                                <strong className="num">{proc.restarts}</strong> restarts
+                              </span>
+                              {proc.memory_mb != null && (
+                                <span className="num">{proc.memory_mb} MB</span>
+                              )}
                             </div>
                           </div>
                         );
@@ -369,33 +374,32 @@ export function SystemStatusSheet({
                   )}
 
                   <div className="ops-footnote">
-                    API server up <span className="num">{formatUptime(runtime.uptime_seconds)}</span>
-                    {" · "}
+                    <span>
+                      API up <span className="num">{formatUptime(runtime.uptime_seconds)}</span>
+                    </span>
                     <span className="num">{runtime.platform}</span>
-                    {" · "}
                     <span>{runtime.tz}</span>
-                    {runtime.pm2_error ? ` · PM2: ${runtime.pm2_error}` : ""}
+                    {runtime.pm2_error && <span>PM2: {runtime.pm2_error}</span>}
                   </div>
                 </div>
               </details>
 
-              {/* 2. Garmin Token & MCP Health */}
               <details className="ops-section" open>
                 <summary className="ops-section-summary">
                   <span className="ops-section-title">
-                    <KeyRound size={14} />
-                    Garmin Token &amp; MCP Health
+                    <KeyRound size={16} strokeWidth={1.75} />
+                    Garmin tokens &amp; MCP
                   </span>
                   <span className="ops-summary-right">
-                    <span className={`ops-pill ${garminBadgeClass}`}>{garminBadgeText}</span>
-                    <ChevronDown size={14} className="ops-chevron" />
+                    <span className={`pill ${garminBadgeClass}`}>{garminBadgeText}</span>
+                    <ChevronDown size={16} strokeWidth={1.75} className="ops-chevron" />
                   </span>
                 </summary>
 
                 <div className="ops-section-content">
                   <div className="ops-kv-grid">
                     <div className="ops-kv-cell">
-                      <span className="ops-kv-label">MCP Session</span>
+                      <span className="ops-kv-label">MCP session</span>
                       <span className="ops-kv-val">
                         {garmin.mcp_connected ? (
                           <>
@@ -409,17 +413,17 @@ export function SystemStatusSheet({
                     <div className="ops-kv-cell">
                       <span className="ops-kv-label">
                         {!garmin.oauth1_present && !garmin.oauth2_present && garmin.has_tokens
-                          ? "Token File"
+                          ? "Token file"
                           : "OAuth1 / OAuth2"}
                       </span>
                       <span className="ops-kv-val num">
                         {!garmin.oauth1_present && !garmin.oauth2_present && garmin.has_tokens
-                          ? "✓ Present"
-                          : `${garmin.oauth1_present ? "✓" : "✗"} / ${garmin.oauth2_present ? "✓" : "✗"}`}
+                          ? "Present"
+                          : `${garmin.oauth1_present ? "OK" : "Missing"} / ${garmin.oauth2_present ? "OK" : "Missing"}`}
                       </span>
                     </div>
                     <div className="ops-kv-cell">
-                      <span className="ops-kv-label">Token Refresh</span>
+                      <span className="ops-kv-label">Token refresh</span>
                       <span className="ops-kv-val">
                         {garmin.refresh_expires_in_seconds != null
                           ? formatExpiryDuration(garmin.refresh_expires_in_seconds)
@@ -432,15 +436,13 @@ export function SystemStatusSheet({
 
                   <div className="ops-footnote">
                     <span>{garmin.summary}</span>
-                    {" · "}
-                    <span className="num">{garmin.tokens_dir}</span>
+                    <span className="mono">{garmin.tokens_dir}</span>
                     {garmin.oauth2_expires_in_seconds != null && (
-                      <>
-                        {" · "}
+                      <span>
                         {garmin.oauth2_expired && garmin.oauth1_present
                           ? "OAuth2 auto-refreshes on sync"
                           : `OAuth2 ${formatExpiryDuration(garmin.oauth2_expires_in_seconds)}`}
-                      </>
+                      </span>
                     )}
                   </div>
 
@@ -450,18 +452,17 @@ export function SystemStatusSheet({
                 </div>
               </details>
 
-              {/* 3. Monthly Claude API Spend */}
               <details className="ops-section" open>
                 <summary className="ops-section-summary">
                   <span className="ops-section-title">
-                    <DollarSign size={14} />
-                    Claude API Spend
+                    <DollarSign size={16} strokeWidth={1.75} />
+                    Claude API spend
                   </span>
                   <span className="ops-summary-right">
                     <span className="ops-summary-meta num">
                       {formatUsd(curMonth.cost_usd)}
                     </span>
-                    <ChevronDown size={14} className="ops-chevron" />
+                    <ChevronDown size={16} strokeWidth={1.75} className="ops-chevron" />
                   </span>
                 </summary>
 
@@ -472,11 +473,12 @@ export function SystemStatusSheet({
                         {formatUsd(curMonth.cost_usd)}
                       </div>
                       <div className="ops-row-meta">
-                        {curMonth.label} · persisted across cleared chats
+                        <span>{curMonth.label}</span>
+                        <span>Persisted across cleared chats</span>
                       </div>
                     </div>
                     <span
-                      className={`ops-pill ${data.claude.has_anthropic_key ? "ok" : "warn"}`}
+                      className={`pill ${data.claude.has_anthropic_key ? "ok" : "warn"}`}
                     >
                       {data.claude.has_anthropic_key ? "API key set" : "No API key"}
                     </span>
@@ -519,7 +521,7 @@ export function SystemStatusSheet({
                             {shortModelLabel(m.model)}
                           </span>
                           <span className="ops-compact-right num">
-                            {m.request_count} req · {formatUsd(m.cost_usd)}
+                            {m.request_count} req / {formatUsd(m.cost_usd)}
                           </span>
                         </div>
                       ))}
@@ -533,7 +535,7 @@ export function SystemStatusSheet({
                         <div key={pm.month} className="ops-compact-row">
                           <span className="ops-compact-label">{pm.label}</span>
                           <span className="ops-compact-right num">
-                            {pm.request_count} req · {formatUsd(pm.cost_usd)}
+                            {pm.request_count} req / {formatUsd(pm.cost_usd)}
                           </span>
                         </div>
                       ))}
@@ -542,22 +544,21 @@ export function SystemStatusSheet({
                 </div>
               </details>
 
-              {/* 4. Recent Sync History */}
               <details className="ops-section" open>
                 <summary className="ops-section-summary">
                   <span className="ops-section-title">
-                    <Clock size={14} />
-                    Sync History
+                    <Clock size={16} strokeWidth={1.75} />
+                    Sync history
                   </span>
                   <span className="ops-summary-right">
                     {syncInfo.running ? (
-                      <span className="ops-pill ok">Syncing</span>
+                      <span className="pill ok">Syncing</span>
                     ) : (
                       <span className="ops-summary-meta num">
                         {syncInfo.recent_runs.length} runs
                       </span>
                     )}
-                    <ChevronDown size={14} className="ops-chevron" />
+                    <ChevronDown size={16} strokeWidth={1.75} className="ops-chevron" />
                   </span>
                 </summary>
 
@@ -593,21 +594,19 @@ export function SystemStatusSheet({
                   {syncInfo.recent_runs.length === 0 ? (
                     <div className="ops-footnote">No sync runs logged yet.</div>
                   ) : (
-                    <div className="ops-sync-list">
+                    <div className="ops-list">
                       {syncInfo.recent_runs.map((run) => {
                         const pillClass =
                           run.status === "ok"
                             ? "ok"
                             : run.status === "partial"
                               ? "warn"
-                              : "error";
+                              : "danger";
                         return (
-                          <div key={run.id} className="ops-sync-item">
+                          <div key={run.id} className="ops-row">
                             <div className="ops-sync-top">
                               <div className="ops-row-title-line">
-                                <span className={`ops-pill ${pillClass}`}>
-                                  {run.status}
-                                </span>
+                                <span className={`pill ${pillClass}`}>{run.status}</span>
                                 <span className="ops-trigger-tag">
                                   {formatTriggerLabel(run, syncInfo.tz)}
                                 </span>

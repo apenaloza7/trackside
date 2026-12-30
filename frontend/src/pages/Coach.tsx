@@ -82,6 +82,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   const [drawerFocusCreate, setDrawerFocusCreate] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryUpdatedBadge, setMemoryUpdatedBadge] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionCost, setSessionCost] = useState(0);
   const [workouts, setWorkouts] = useState<Record<string, WorkoutItem>>({});
@@ -98,6 +99,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
 
   const selectThread = useCallback((threadId: string) => {
     setActiveThreadId(threadId);
+    setConfirmClear(false);
     saveThreadId(threadId);
   }, []);
 
@@ -107,7 +109,6 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     return res.threads;
   }, []);
 
-  // Load thread list on mount and restore previously selected thread
   useEffect(() => {
     let cancelled = false;
     fetchChatThreads(true)
@@ -130,11 +131,11 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     };
   }, [selectThread]);
 
-  // Load chat history whenever the active thread changes
   useEffect(() => {
     if (!activeThreadId) return;
     const reqId = ++historyReqRef.current;
     setError(null);
+    setConfirmClear(false);
 
     fetchChatHistory(activeThreadId)
       .then((res) => {
@@ -163,6 +164,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
 
     setInput("");
     setError(null);
+    setConfirmClear(false);
     setStreaming(true);
     setStreamText("");
     setStreamModel(null);
@@ -241,6 +243,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
     await clearChatHistory(targetSessionId);
     setMessages([]);
     setSessionCost(0);
+    setConfirmClear(false);
     setError(null);
     void refreshThreads();
   }
@@ -299,23 +302,23 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
           onClick={() => openDrawer(false)}
           aria-label="Switch coach thread"
         >
-          <MessageSquare size={14} className="thread-trigger-icon" />
+          <MessageSquare size={14} strokeWidth={1.75} className="thread-trigger-icon" />
           <span className="thread-trigger-title">
             {activeThread?.title ?? "Daily Check-ins"}
           </span>
-          {activeThread?.archived && (
-            <span className="thread-archived-pill">Archived</span>
-          )}
-          <ChevronDown size={14} className="thread-trigger-caret" />
+          {activeThread?.archived && <span className="pill">Archived</span>}
+          <ChevronDown size={14} strokeWidth={1.75} className="thread-trigger-caret" />
         </button>
 
         <div className="chat-subbar-right">
-          <span
-            className="chat-session-cost num"
-            title="Estimated API cost for messages in this thread"
-          >
-            {formatThreadCost(sessionCost)}
-          </span>
+          {sessionCost > 0 && (
+            <span
+              className="chat-session-cost num"
+              title="Estimated API cost for messages in this thread"
+            >
+              {formatThreadCost(sessionCost)}
+            </span>
+          )}
           <button
             type="button"
             className={`memory-trigger-btn ${memoryUpdatedBadge ? "updated" : ""}`}
@@ -331,56 +334,57 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
                 : "Coach Memory & Running Digest"
             }
           >
-            <BookOpen size={13} />
+            <BookOpen size={14} strokeWidth={1.75} />
             <span>Memory</span>
             {memoryUpdatedBadge && <span className="memory-dot" aria-hidden="true" />}
           </button>
           <button
             type="button"
-            className="thread-quick-new"
+            className="btn-icon"
             disabled={streaming}
             onClick={() => openDrawer(true)}
             aria-label="New coach thread"
             title="New thread"
           >
-            <Plus size={14} />
+            <Plus size={16} strokeWidth={1.75} />
           </button>
         </div>
       </div>
 
       <div className="chat-scroll">
         {!hasKey && (
-          <div className="notice-banner signal">
-            Add <code>ANTHROPIC_API_KEY</code> to <code>.env</code> and restart{" "}
-            <code>garmin-web</code> to activate AI Coach. Your Dashboard and Garmin
-            Sync already work without it.
+          <div className="notice-banner danger">
+            <span>
+              Add <code>ANTHROPIC_API_KEY</code> to <code>.env</code> and restart{" "}
+              <code>garmin-web</code> to activate AI Coach.
+            </span>
           </div>
         )}
 
         {activeThread?.archived && (
-          <div className="notice-banner thread-archived-banner">
+          <div className="notice-banner">
             <span>This thread is archived.</span>
             <button
               type="button"
-              className="btn-ghost thread-mini-btn"
+              className="btn btn-secondary btn-sm"
               disabled={streaming}
               onClick={() => handleArchiveToggle(activeThread.id, false)}
             >
-              <ArchiveRestore size={13} />
+              <ArchiveRestore size={14} strokeWidth={1.75} />
               <span>Unarchive</span>
             </button>
           </div>
         )}
 
-        {error && <div className="notice-banner signal">{error}</div>}
+        {error && <div className="notice-banner danger">{error}</div>}
 
         {messages.length === 0 && !streaming && (
-          <div className="empty-state" style={{ textAlign: "left" }}>
+          <div className="empty-state left">
             <h3>{activeThread?.title ?? "Ask your Trackside Coach"}</h3>
             <p>
-              Auto mode routes quick stat checks to Haiku and workout design to
-              Sonnet. Any workout created waits for your approval before pushing to
-              your watch.
+              Auto routes quick stat checks to Haiku and workout design to Sonnet.
+              Drafted workouts always wait for your approval before pushing to your
+              watch.
             </p>
             <div className="prompt-chips">
               {STARTER_PROMPTS.map((prompt) => (
@@ -401,15 +405,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         {messages.map((msg) => {
           const msgCost = formatCostUsd(msg.cost_usd);
           return (
-            <div
-              key={msg.id}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                alignItems: msg.role === "user" ? "flex-end" : "flex-start",
-              }}
-            >
+            <div key={msg.id} className={`chat-turn ${msg.role}`}>
               <div className={`msg-bubble ${msg.role}`}>
                 {msg.role === "assistant" && (msg.model_used || msgCost) && (
                   <div className="msg-meta-row">
@@ -439,7 +435,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
                 const wk = workouts[wid];
                 if (!wk) return null;
                 return (
-                  <div key={wid} style={{ width: "100%" }}>
+                  <div key={wid} className="chat-workout-wrap">
                     <WorkoutCard workout={wk} onUpdated={handleWorkoutUpdate} />
                   </div>
                 );
@@ -449,7 +445,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         })}
 
         {streaming && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+          <div className="chat-turn assistant">
             <div className="msg-bubble assistant">
               {streamModel && (
                 <div className="msg-meta-row">
@@ -472,7 +468,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
               const wk = workouts[wid];
               if (!wk) return null;
               return (
-                <div key={wid} style={{ width: "100%" }}>
+                <div key={wid} className="chat-workout-wrap">
                   <WorkoutCard workout={wk} onUpdated={handleWorkoutUpdate} />
                 </div>
               );
@@ -483,22 +479,41 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         <div ref={endRef} />
       </div>
 
-      {/* Pinned bottom composer with 3-way Auto | Fast | Coach pill */}
       <div className="chat-composer">
         <div className="composer-controls">
           <ModelPill value={mode} onChange={setMode} disabled={streaming} />
-          {messages.length > 0 && (
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ padding: "5px 10px", fontSize: "0.78rem" }}
-              disabled={streaming}
-              onClick={handleClear}
-            >
-              <RotateCcw size={12} />
-              <span>Clear chat</span>
-            </button>
-          )}
+          {messages.length > 0 &&
+            (confirmClear ? (
+              <div className="composer-clear-confirm">
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={streaming}
+                  onClick={handleClear}
+                >
+                  Clear chat
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={streaming}
+                  onClick={() => setConfirmClear(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={streaming}
+                onClick={() => setConfirmClear(true)}
+                aria-label="Clear chat history"
+              >
+                <RotateCcw size={14} strokeWidth={1.75} />
+                <span>Clear</span>
+              </button>
+            ))}
         </div>
 
         <form
@@ -532,7 +547,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
             disabled={!hasKey || streaming || !input.trim()}
             aria-label="Send message"
           >
-            <ArrowUp size={18} />
+            <ArrowUp size={18} strokeWidth={1.75} />
           </button>
         </form>
       </div>
