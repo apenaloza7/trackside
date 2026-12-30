@@ -1,4 +1,4 @@
-import { Wrench } from "lucide-react";
+import { BookOpen, Wrench } from "lucide-react";
 import type { ToolCallTrace } from "../api/client";
 
 interface ToolBadgeProps {
@@ -9,14 +9,33 @@ interface ToolBadgeProps {
 export function ToolBadge({ tools, runningTool }: ToolBadgeProps) {
   if (tools.length === 0 && !runningTool) return null;
 
-  const label = runningTool
-    ? `Running ${runningTool}`
-    : `Checked ${tools.length} Garmin ${tools.length === 1 ? "tool" : "tools"}`;
+  const onlyMemory =
+    !runningTool &&
+    tools.length > 0 &&
+    tools.every((t) => t.name === "update_coach_memory");
+
+  let label: string;
+  if (runningTool === "update_coach_memory") {
+    label = "Updating Coach Memory...";
+  } else if (runningTool) {
+    label = `Running ${runningTool}`;
+  } else if (onlyMemory) {
+    label =
+      tools.length === 1 && tools[0].summary
+        ? `Memory · ${tools[0].summary}`
+        : `Updated Coach Memory (${tools.length})`;
+  } else {
+    label = `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
+  }
 
   return (
-    <details className="tool-disclosure">
+    <details className={`tool-disclosure ${onlyMemory ? "memory-update" : ""}`}>
       <summary>
-        <Wrench size={13} />
+        {onlyMemory || runningTool === "update_coach_memory" ? (
+          <BookOpen size={13} />
+        ) : (
+          <Wrench size={13} />
+        )}
         <span>{label}</span>
       </summary>
       {tools.length > 0 && (

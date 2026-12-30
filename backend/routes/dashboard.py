@@ -138,10 +138,16 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
 async def trigger_sync(
     request: Request,
     trigger: str = Query(default="manual", pattern="^(manual|pm2_cron)$"),
+    activity_days: int = Query(default=14, ge=1, le=120),
+    health_days: int = Query(default=7, ge=1, le=60),
 ) -> dict[str, Any]:
     sync_service = request.app.state.sync_service
     try:
-        return await sync_service.run_sync(trigger=trigger)
+        return await sync_service.run_sync(
+            trigger=trigger,
+            activity_days=activity_days,
+            health_days=health_days,
+        )
     except SyncInProgressError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

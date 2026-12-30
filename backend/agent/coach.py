@@ -8,8 +8,18 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 
+from backend.agent.memory import (
+    CoachMemoryStore,
+    MAX_MEMORY_CHARS,
+    build_training_digest,
+    has_meaningful_memory,
+)
 from backend.agent.router import ModelMode, choose_model
-from backend.agent.tool_registry import SEARCH_TOOL_NAME, ToolRegistry
+from backend.agent.tool_registry import (
+    SEARCH_TOOL_NAME,
+    UPDATE_MEMORY_TOOL_NAME,
+    ToolRegistry,
+)
 from backend.agent.write_gate import intercept_write_tool, is_write_tool
 from backend.config import Settings
 from backend.db import Database
@@ -25,7 +35,8 @@ STATIC_SYSTEM_PROMPT = (
     "You are Garmin Coach inside garminDash, a personal training assistant running on the user's Raspberry Pi.\n\n"
     "Operating rules:\n"
     "- Be direct, concise, and practical. Use real numbers (pace, distance, HR, sleep, HRV, readiness) from Garmin data.\n"
-    "- For quick stat questions, use the cached snapshot below or call read tools directly.\n"
+    "- Use the cached Coach Memory and Running Digest below first for recent runs, weekly mileage trends, health baselines, goals, paces, and upcoming drafts — only call Garmin MCP read tools when you need deeper lap splits, older history beyond the local window, or live intraday metrics.\n"
+    "- Persistent Coach Memory: when the user shares durable coaching context (race goals/dates, target training paces, schedule or unit preferences, recurring niggles/injuries, shoe notes, or training block decisions), call `update_coach_memory` to save it cleanly into the matching section. Keep sections tight by replacing stale bullets rather than appending forever, and never copy raw daily stats or mileage already computed in the Running Digest.\n"
     "- If you need a specialized Garmin tool not currently listed (gear, shoes, hydration, badges, weight, race predictions, strength, etc.), call `search_garmin_tools` first to unlock it from the 150+ tool catalog.\n"
     "- When designing a workout to send to the watch, call the appropriate Garmin workout creation/scheduling tool. The system automatically saves it as a draft for the user's one-tap approval before pushing to Garmin Connect — never claim it is already on the watch until the user approves it.\n"
     "- Workout effort targets: default running (and other pace-based) workout efforts to **pace** instead of heart rate, unless the user explicitly asks for HR targets or HR is genuinely necessary (e.g. heat/humidity or hilly terrain where pace is misleading, aerobic base/cardiac-drift control, fatigue/illness/return-to-run recovery caps where holding a pace risks overreaching, or walking/cross-training). Whenever you choose HR targets because you deem them necessary rather than explicitly requested, briefly tell the user why HR is the better choice for that workout.\n"
@@ -59,45 +70,24 @@ def estimate_usage_cost_usd(model: str, usage: dict[str, int]) -> float:
     return round(total, 6)
 
 
-def _build_dynamic_context(settings: Settings, snapshot: dict[str, Any]) -> str:
+def _build_cached_context_block(memory_text: str, digest_markdown: str) -> str:
+    if has_meaningful_memory(memory_text):
+        mem_section = memory_text.strip()
+    else:
+        mem_section = (
+            "# Athlete & Coach Memory\n"
+            "(Empty — no saved goals, paces, or notes yet. Call `update_coach_memory` "
+            "when the user shares durable training context.)"
+        )
+    return f"{mem_section}\n\n---\n\n{digest_markdown}"
+
+
+def _build_live_context_tail(settings: Settings, last_sync: str | None) -> str:
     now_local = datetime.now(ZoneInfo(settings.tz)).strftime("%Y-%m-%d %H:%M %Z")
     return (
         f"Current local date and time: {now_local}.\n"
-        f"Latest local SQLite snapshot:\n{json.dumps(snapshot, default=str)}"
+        f"Last Garmin sync: {last_sync or 'none yet'}."
     )
-
-
-async def _build_context_snapshot(db: Database) -> dict[str, Any]:
-    activities = await db.list_activities(limit=5)
-    health = await db.list_daily_health(limit=3)
-    latest_sync = await db.latest_sync_run()
-    return {
-        "last_sync": latest_sync["ran_at"] if latest_sync else None,
-        "recent_health": [
-            {
-                "date": h["date"],
-                "readiness": h["readiness_score"],
-                "sleep_score": h["sleep_score"],
-                "sleep_hrs": round(h["sleep_seconds"] / 3600, 1) if h["sleep_seconds"] else None,
-                "hrv": h["hrv"],
-                "body_battery": h["body_battery"],
-                "resting_hr": h["resting_hr"],
-            }
-            for h in health
-        ],
-        "recent_activities": [
-            {
-                "id": a["activity_id"],
-                "date": a["date"],
-                "name": a["name"],
-                "sport": a["sport_type"],
-                "km": round((a["distance_m"] or 0) / 1000, 2),
-                "min": round((a["duration_s"] or 0) / 60, 1),
-                "avg_hr": a["avg_hr"],
-            }
-            for a in activities
-        ],
-    }
 
 
 def _truncate_tool_output(data: Any, max_chars: int = 8000) -> str:
@@ -159,6 +149,7 @@ async def stream_coach_reply(
     settings: Settings,
     db: Database,
     mcp: GarminMCPClient,
+    memory_store: CoachMemoryStore | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     if not settings.has_anthropic_key:
         yield {
@@ -189,17 +180,26 @@ async def stream_coach_reply(
         if row["role"] in ("user", "assistant") and row["content"]
     ]
 
-    snapshot = await _build_context_snapshot(db)
-    # Block 1 is cached (static rules); Block 2 carries live time + SQLite snapshot
+    active_memory = memory_store or CoachMemoryStore(settings.coach_memory_path, db)
+    memory_text = active_memory.read_text()
+    digest = await build_training_digest(db, settings)
+
+    # Blocks 1+2 form a single cached prefix (static rules + memory + SQLite running digest)
+    # that stays invariant between syncs/edits for 90% off cached input tokens.
+    # Block 3 holds only the per-minute local clock + last sync stamp (~25 tokens uncached).
     system_blocks = [
         {
             "type": "text",
             "text": STATIC_SYSTEM_PROMPT,
+        },
+        {
+            "type": "text",
+            "text": _build_cached_context_block(memory_text, digest["markdown"]),
             "cache_control": {"type": "ephemeral"},
         },
         {
             "type": "text",
-            "text": _build_dynamic_context(settings, snapshot),
+            "text": _build_live_context_tail(settings, digest.get("last_sync")),
         },
     ]
 
@@ -292,6 +292,42 @@ async def stream_coach_reply(
                     }
                     summary = f"Unlocked {len(matches)} tools"
                     content_str = _truncate_tool_output(result_payload)
+                elif tname == UPDATE_MEMORY_TOOL_NAME:
+                    section_arg = str(tinput.get("section", "")).strip()
+                    body_arg = str(tinput.get("content", ""))
+                    reason_arg = str(tinput.get("reason", "")).strip()
+                    try:
+                        res = await active_memory.update_section(
+                            section_arg,
+                            body_arg,
+                            reason=reason_arg,
+                            source="coach",
+                        )
+                        sec_title = res["section"]
+                        summary = (
+                            f"Saved to {sec_title}"
+                            if res.get("changed")
+                            else f"No change in {sec_title}"
+                        )
+                        if res.get("changed"):
+                            rev = res.get("revision") or {}
+                            yield {
+                                "type": "memory_updated",
+                                "section": sec_title,
+                                "reason": reason_arg or summary,
+                                "revision_id": rev.get("id"),
+                            }
+                        content_str = json.dumps(
+                            {
+                                "status": "saved" if res.get("changed") else "unchanged",
+                                "section": sec_title,
+                                "char_count": res["char_count"],
+                                "max_chars": MAX_MEMORY_CHARS,
+                            }
+                        )
+                    except Exception as exc:
+                        content_str = json.dumps({"error": str(exc)})
+                        summary = f"Error: {exc}"
                 elif is_write_tool(tname):
                     draft = await intercept_write_tool(db, tname, tinput)
                     is_draft = True

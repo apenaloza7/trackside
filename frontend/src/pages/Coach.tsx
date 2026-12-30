@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArchiveRestore,
   ArrowUp,
+  BookOpen,
   ChevronDown,
   MessageSquare,
   Plus,
@@ -23,6 +24,7 @@ import {
   type ToolCallTrace,
   type WorkoutItem,
 } from "../api/client";
+import { CoachMemorySheet } from "../components/CoachMemorySheet";
 import { ModelPill } from "../components/ModelPill";
 import { ThreadDrawer, formatThreadCost } from "../components/ThreadDrawer";
 import { ToolBadge } from "../components/ToolBadge";
@@ -78,6 +80,8 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerFocusCreate, setDrawerFocusCreate] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryUpdatedBadge, setMemoryUpdatedBadge] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionCost, setSessionCost] = useState(0);
   const [workouts, setWorkouts] = useState<Record<string, WorkoutItem>>({});
@@ -199,6 +203,8 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
                 summary: event.summary,
               },
             ]);
+          } else if (event.type === "memory_updated") {
+            setMemoryUpdatedBadge(event.section);
           } else if (event.type === "workout_draft") {
             setWorkouts((prev) => ({ ...prev, [event.workout.id]: event.workout }));
             setStreamWorkoutIds((prev) =>
@@ -310,6 +316,25 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
           >
             {formatThreadCost(sessionCost)}
           </span>
+          <button
+            type="button"
+            className={`memory-trigger-btn ${memoryUpdatedBadge ? "updated" : ""}`}
+            disabled={streaming}
+            onClick={() => {
+              setMemoryUpdatedBadge(null);
+              setMemoryOpen(true);
+            }}
+            aria-label="Open Coach Memory and Running Digest"
+            title={
+              memoryUpdatedBadge
+                ? `Memory updated: ${memoryUpdatedBadge}`
+                : "Coach Memory & Running Digest"
+            }
+          >
+            <BookOpen size={13} />
+            <span>Memory</span>
+            {memoryUpdatedBadge && <span className="memory-dot" aria-hidden="true" />}
+          </button>
           <button
             type="button"
             className="thread-quick-new"
@@ -524,6 +549,12 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
         onRename={handleRenameThread}
         onArchiveToggle={handleArchiveToggle}
         onDelete={handleDeleteThread}
+      />
+
+      <CoachMemorySheet
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
+        onSynced={onWorkoutChanged}
       />
     </>
   );

@@ -131,6 +131,7 @@ async def post_chat(body: ChatRequest, request: Request) -> StreamingResponse:
     settings = request.app.state.settings
     db = request.app.state.db
     mcp = request.app.state.mcp
+    memory_store = request.app.state.memory_store
 
     async def event_stream():
         async for event in stream_coach_reply(
@@ -140,6 +141,7 @@ async def post_chat(body: ChatRequest, request: Request) -> StreamingResponse:
             settings=settings,
             db=db,
             mcp=mcp,
+            memory_store=memory_store,
         ):
             yield f"data: {json.dumps(event, default=str)}\n\n"
 

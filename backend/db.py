@@ -122,6 +122,23 @@ CREATE TABLE IF NOT EXISTS api_spend_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_api_spend_created ON api_spend_log(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS coach_memory_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    section TEXT,
+    reason TEXT DEFAULT '',
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_coach_memory_revisions_id ON coach_memory_revisions(id DESC);
+
+CREATE TABLE IF NOT EXISTS athlete_metrics (
+    metric_key TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -299,6 +316,25 @@ class Database:
         rows = await cur.fetchall()
         return [dict(r) for r in rows]
 
+    async def list_activities_since(
+        self,
+        start_date: str,
+        limit: int = 300,
+    ) -> list[dict[str, Any]]:
+        cur = await self.conn.execute(
+            """
+            SELECT activity_id, date, name, sport_type, distance_m, duration_s,
+                   avg_hr, max_hr, calories, elevation_m, updated_at
+            FROM activities
+            WHERE substr(date, 1, 10) >= ?
+            ORDER BY date DESC
+            LIMIT ?
+            """,
+            (start_date[:10], limit),
+        )
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
     async def get_activity(self, activity_id: str) -> dict[str, Any] | None:
         cur = await self.conn.execute(
             """
@@ -440,6 +476,122 @@ class Database:
         )
         rows = await cur.fetchall()
         return [dict(r) for r in rows]
+
+    async def list_daily_health_since(
+        self,
+        start_date: str,
+        limit: int = 90,
+    ) -> list[dict[str, Any]]:
+        cur = await self.conn.execute(
+            """
+            SELECT date, sleep_score, sleep_seconds, hrv, hrv_status,
+                   body_battery, readiness_score, resting_hr, steps, updated_at
+            FROM daily_health
+            WHERE date >= ?
+            ORDER BY date DESC
+            LIMIT ?
+            """,
+            (start_date[:10], limit),
+        )
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
+    # --- Athlete Metrics (cached per sync) ---
+
+    async def upsert_athlete_metric(self, metric_key: str, payload: Any) -> None:
+        now = utc_now_iso()
+        await self.conn.execute(
+            """
+            INSERT INTO athlete_metrics (metric_key, payload_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(metric_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (metric_key, json.dumps(payload, default=str), now),
+        )
+        await self.conn.commit()
+
+    async def list_athlete_metrics(self) -> dict[str, dict[str, Any]]:
+        cur = await self.conn.execute(
+            "SELECT metric_key, payload_json, updated_at FROM athlete_metrics"
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for row in await cur.fetchall():
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except json.JSONDecodeError:
+                payload = {}
+            out[row["metric_key"]] = {
+                "payload": payload,
+                "updated_at": row["updated_at"],
+            }
+        return out
+
+    # --- Coach Memory Revisions ---
+
+    async def add_coach_memory_revision(
+        self,
+        content: str,
+        *,
+        source: str,
+        section: str | None = None,
+        reason: str = "",
+        keep_limit: int = 25,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        cur = await self.conn.execute(
+            """
+            INSERT INTO coach_memory_revisions (source, section, reason, content, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (source, section, reason.strip()[:200], content, now),
+        )
+        rev_id = cur.lastrowid
+        await self.conn.execute(
+            """
+            DELETE FROM coach_memory_revisions
+            WHERE id NOT IN (
+                SELECT id FROM coach_memory_revisions
+                ORDER BY id DESC
+                LIMIT ?
+            )
+            """,
+            (max(5, keep_limit),),
+        )
+        await self.conn.commit()
+        return {
+            "id": rev_id,
+            "source": source,
+            "section": section,
+            "reason": reason.strip()[:200],
+            "content": content,
+            "created_at": now,
+        }
+
+    async def list_coach_memory_revisions(self, limit: int = 15) -> list[dict[str, Any]]:
+        cur = await self.conn.execute(
+            """
+            SELECT id, source, section, reason, LENGTH(content) AS char_count, created_at
+            FROM coach_memory_revisions
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def get_coach_memory_revision(self, revision_id: int) -> dict[str, Any] | None:
+        cur = await self.conn.execute(
+            """
+            SELECT id, source, section, reason, content, created_at
+            FROM coach_memory_revisions
+            WHERE id = ?
+            """,
+            (revision_id,),
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
     # --- Sync Runs ---
 

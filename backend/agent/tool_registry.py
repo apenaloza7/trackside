@@ -30,6 +30,45 @@ CORE_TOOL_PATTERNS = (
 )
 
 SEARCH_TOOL_NAME = "search_garmin_tools"
+UPDATE_MEMORY_TOOL_NAME = "update_coach_memory"
+
+UPDATE_MEMORY_TOOL_SPEC: dict[str, Any] = {
+    "name": UPDATE_MEMORY_TOOL_NAME,
+    "description": (
+        "Update a single named section of the user's persistent Coach Memory file "
+        "(data/coach_memory.md) so important running context persists across chat threads. "
+        "Use when the user shares durable info: race goals/dates, agreed pace zones, "
+        "schedule/unit preferences, recurring niggles/injuries, shoe notes, or active block notes. "
+        "Overwrite stale bullets in that section rather than appending endlessly, and never "
+        "duplicate raw daily stats or mileage already computed in the Running Digest."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "section": {
+                "type": "string",
+                "enum": ["goals", "paces", "schedule", "body", "notes"],
+                "description": (
+                    "Target section key: 'goals' (Goals & Race Calendar), "
+                    "'paces' (Training Paces & Zones), 'schedule' (Schedule & Preferences), "
+                    "'body' (Body, Niggles & Gear), or 'notes' (Coaching Notes & Active Block)."
+                ),
+            },
+            "content": {
+                "type": "string",
+                "description": (
+                    "Complete updated markdown body for this section ONLY (concise bullet points, "
+                    "no '## Heading' line). Replaces the existing body of this section."
+                ),
+            },
+            "reason": {
+                "type": "string",
+                "description": "Short 3-8 word summary of what was saved (shown in edit history).",
+            },
+        },
+        "required": ["section", "content", "reason"],
+    },
+}
 
 SEARCH_TOOL_SPEC: dict[str, Any] = {
     "name": SEARCH_TOOL_NAME,
@@ -130,6 +169,8 @@ class ToolRegistry:
 
         if self.all_tools:
             tools.append(dict(SEARCH_TOOL_SPEC))
+
+        tools.append(dict(UPDATE_MEMORY_TOOL_SPEC))
 
         # Apply Anthropic prompt caching breakpoint on the final tool definition
         if tools:

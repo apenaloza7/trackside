@@ -30,6 +30,34 @@ def _find_tool(tools: dict[str, Any], candidates: list[str]) -> str | None:
     return None
 
 
+def _build_optional_date_args(schema: dict[str, Any], target_date: str) -> dict[str, Any]:
+    props = schema.get("properties") or {}
+    if not props:
+        return {}
+    for key in ("date", "cdate", "date_str", "day", "for_date"):
+        if key in props:
+            return {key: target_date}
+    required = schema.get("required") or []
+    if required:
+        return {required[0]: target_date}
+    return {}
+
+
+def _is_valid_metric_payload(res: Any) -> bool:
+    if res is None:
+        return False
+    if isinstance(res, str):
+        low = res.strip().lower()
+        return bool(low) and not low.startswith("error")
+    if isinstance(res, dict):
+        if str(res.get("status", "")).lower() in ("error", "failed"):
+            return False
+        return bool(res)
+    if isinstance(res, list):
+        return len(res) > 0
+    return False
+
+
 def _build_date_args(schema: dict[str, Any], target_date: str) -> dict[str, Any]:
     props = schema.get("properties") or {}
     for key in ("date", "cdate", "date_str", "day", "for_date"):
@@ -325,5 +353,33 @@ class SyncService:
                 health_synced += 1
 
         notes.append(f"Updated {health_synced} daily health days")
+
+        # 3. Sync athlete performance metrics (race predictions & training status / VO2 max)
+        metrics_updated: list[str] = []
+        race_pred_tool = _find_tool(tools, ["get_race_predictions", "race_predictions"])
+        training_status_tool = _find_tool(tools, ["get_training_status", "training_status"])
+
+        for metric_key, tname, pass_date in (
+            ("race_predictions", race_pred_tool, False),
+            ("training_status", training_status_tool, True),
+        ):
+            if not tname:
+                continue
+            try:
+                schema = tools[tname].input_schema
+                args = _build_optional_date_args(schema, today.isoformat()) if pass_date else {}
+                # Some MCP wrappers require a date even for race_predictions
+                if not args and (schema.get("required") or []):
+                    args = _build_optional_date_args(schema, today.isoformat())
+                res = await self.mcp.call_tool(tname, args)
+                if _is_valid_metric_payload(res):
+                    await self.db.upsert_athlete_metric(metric_key, res)
+                    metrics_updated.append(metric_key)
+            except Exception as exc:
+                logger.debug("Athlete metric %s fetch failed via %s: %s", metric_key, tname, exc)
+
+        if metrics_updated:
+            notes.append(f"Cached {', '.join(metrics_updated)}")
+
         status = "ok" if not any("error:" in n.lower() for n in notes) else "partial"
         return await self.db.record_sync_run(trigger, status, items_added, "; ".join(notes))

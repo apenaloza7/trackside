@@ -305,10 +305,48 @@ export interface SystemStatusData {
   claude: SystemClaudeInfo;
 }
 
+export interface CoachMemoryRevision {
+  id: number;
+  source: "coach" | "user" | "revert" | "initial" | string;
+  section: string | null;
+  reason: string;
+  char_count: number;
+  created_at: string;
+}
+
+export interface RunningDigestInfo {
+  markdown: string;
+  char_count: number;
+  estimated_tokens: number;
+  activity_count: number;
+  run_count: number;
+  health_days: number;
+  span_days: number;
+  earliest_activity_date: string | null;
+  has_race_predictions: boolean;
+  has_training_status: boolean;
+  last_sync: string | null;
+}
+
+export interface CoachMemoryResponse {
+  content: string;
+  has_content: boolean;
+  char_count: number;
+  max_chars: number;
+  estimated_tokens: number;
+  updated_at: string | null;
+  sections: Array<{ key: string; title: string }>;
+  revisions: CoachMemoryRevision[];
+  digest?: RunningDigestInfo;
+  changed?: boolean;
+  reverted_to?: number;
+}
+
 export type StreamEvent =
   | { type: "meta"; model: string; tier: "fast" | "coach"; mode: ModelMode; reason: string }
   | { type: "tool_start"; name: string; input: Record<string, unknown> }
   | { type: "tool_end"; name: string; is_write_draft: boolean; summary: string }
+  | { type: "memory_updated"; section: string; reason: string; revision_id?: number | null }
   | { type: "workout_draft"; workout: WorkoutItem }
   | { type: "delta"; text: string }
   | { type: "done"; message: ChatMessage; session_cost_usd?: number }
@@ -349,6 +387,37 @@ export function fetchSystemStatus(): Promise<SystemStatusData> {
 
 export function triggerManualSync(): Promise<SyncRun> {
   return apiJson<SyncRun>("/api/sync?trigger=manual", { method: "POST" });
+}
+
+export function triggerBackfillSync(
+  activityDays = 56,
+  healthDays = 28
+): Promise<SyncRun> {
+  return apiJson<SyncRun>(
+    `/api/sync?trigger=manual&activity_days=${activityDays}&health_days=${healthDays}`,
+    { method: "POST" }
+  );
+}
+
+export function fetchCoachMemory(): Promise<CoachMemoryResponse> {
+  return apiJson<CoachMemoryResponse>("/api/memory");
+}
+
+export function saveCoachMemory(
+  content: string,
+  reason = "Manual edit"
+): Promise<CoachMemoryResponse> {
+  return apiJson<CoachMemoryResponse>("/api/memory", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, reason }),
+  });
+}
+
+export function revertCoachMemory(revisionId: number): Promise<CoachMemoryResponse> {
+  return apiJson<CoachMemoryResponse>(`/api/memory/revert/${revisionId}`, {
+    method: "POST",
+  });
 }
 
 export function fetchChatThreads(

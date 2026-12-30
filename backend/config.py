@@ -18,6 +18,7 @@ class Settings:
     host: str
     port: int
     db_path: Path
+    coach_memory_path: Path
     garmin_tokens_dir: Path
     garmin_mcp_cmd: str
     tz: str
@@ -42,6 +43,11 @@ def load_settings() -> Settings:
     if not db_path.is_absolute():
         db_path = ROOT_DIR / db_path
 
+    raw_memory = os.getenv("COACH_MEMORY_PATH", "data/coach_memory.md")
+    coach_memory_path = Path(raw_memory)
+    if not coach_memory_path.is_absolute():
+        coach_memory_path = ROOT_DIR / coach_memory_path
+
     raw_tokens = os.getenv("GARMIN_TOKENS_DIR", "~/.garminconnect")
     garmin_tokens_dir = Path(raw_tokens).expanduser()
 
@@ -52,6 +58,7 @@ def load_settings() -> Settings:
         host=os.getenv("HOST", "127.0.0.1").strip(),
         port=int(os.getenv("PORT", "8081")),
         db_path=db_path,
+        coach_memory_path=coach_memory_path,
         garmin_tokens_dir=garmin_tokens_dir,
         garmin_mcp_cmd=os.getenv("GARMIN_MCP_CMD", "").strip(),
         tz=os.getenv("TZ", "America/New_York").strip(),
