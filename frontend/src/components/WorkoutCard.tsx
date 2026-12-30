@@ -315,7 +315,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
             className="section-meta"
             style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
           >
-            <Check size={14} color="#0F6B5E" />
+            <Check size={14} color="var(--pine)" />
             Watch pulls on next sync
           </span>
         )}

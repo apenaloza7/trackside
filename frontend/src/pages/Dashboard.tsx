@@ -25,7 +25,13 @@ function ReadinessDial({ score }: { score: number | null }) {
   const pct = score != null ? Math.max(0, Math.min(100, score)) : 0;
   const strokeDashoffset = circumference * (1 - pct / 100);
   const strokeColor =
-    score == null ? "#BAC7D4" : score >= 70 ? "#0F6B5E" : score >= 45 ? "#B7791F" : "#C9532B";
+    score == null
+      ? "var(--line-strong)"
+      : score >= 70
+        ? "var(--pine)"
+        : score >= 45
+          ? "var(--warn)"
+          : "var(--signal)";
 
   return (
     <div className="dial-wrap" aria-label={`Training readiness ${score ?? "unavailable"}`}>
@@ -35,7 +41,7 @@ function ReadinessDial({ score }: { score: number | null }) {
           cy="62"
           r={radius}
           fill="none"
-          stroke="#E5ECF2"
+          stroke="var(--dial-track)"
           strokeWidth="10"
         />
         <circle
@@ -134,7 +140,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           y1={chartTop}
           x2={width - 8}
           y2={chartTop}
-          stroke="#E7EDF2"
+          stroke="var(--chart-grid)"
           strokeWidth="1"
           strokeDasharray="3 3"
         />
@@ -143,7 +149,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           y1={chartTop + chartHeight / 2}
           x2={width - 8}
           y2={chartTop + chartHeight / 2}
-          stroke="#E7EDF2"
+          stroke="var(--chart-grid)"
           strokeWidth="1"
           strokeDasharray="3 3"
         />
@@ -152,7 +158,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           y1={chartBottom}
           x2={width - 8}
           y2={chartBottom}
-          stroke="#D6DFE7"
+          stroke="var(--line)"
           strokeWidth="1"
         />
 
@@ -175,8 +181,8 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 width={barW}
                 height={barH}
                 rx={hasActivity ? 4 : 1.5}
-                fill={hasActivity ? "rgba(15, 107, 94, 0.22)" : "#D6DFE7"}
-                stroke={hasActivity ? "#0F6B5E" : "none"}
+                fill={hasActivity ? "var(--pine-bar-fill)" : "var(--line)"}
+                stroke={hasActivity ? "var(--pine)" : "none"}
                 strokeWidth={hasActivity ? 1.25 : 0}
               >
                 <title>
@@ -190,7 +196,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 x={cx}
                 y={131}
                 textAnchor="middle"
-                fill="#4E6073"
+                fill="var(--muted)"
                 fontSize="10.5"
                 fontFamily="Space Grotesk, sans-serif"
                 fontWeight="500"
@@ -203,7 +209,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 x={cx}
                 y={147}
                 textAnchor="middle"
-                fill={hasActivity ? "#0F6B5E" : "#9AA8B6"}
+                fill={hasActivity ? "var(--pine)" : "var(--chart-muted)"}
                 fontSize="10"
                 fontFamily="IBM Plex Mono, monospace"
                 fontWeight={hasActivity ? "600" : "400"}
@@ -218,7 +224,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
         {points.length >= 2 && (
           <polyline
             fill="none"
-            stroke="#C9532B"
+            stroke="var(--signal)"
             strokeWidth="2.25"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -233,8 +239,8 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
               cx={p.x}
               cy={p.y}
               r="4"
-              fill="#FFFFFF"
-              stroke="#C9532B"
+              fill="var(--surface)"
+              stroke="var(--signal)"
               strokeWidth="2.25"
             >
               <title>
@@ -245,7 +251,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
               x={p.x}
               y={Math.max(12, p.y - 9)}
               textAnchor="middle"
-              fill="#C9532B"
+              fill="var(--signal)"
               fontSize="10"
               fontFamily="IBM Plex Mono, monospace"
               fontWeight="600"

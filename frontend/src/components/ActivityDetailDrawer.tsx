@@ -25,11 +25,11 @@ interface ActivityDetailDrawerProps {
 }
 
 const ZONE_COLORS: Record<number, string> = {
-  1: "#8A9BAE",
-  2: "#3B8EA5",
-  3: "#0F6B5E",
-  4: "#D97706",
-  5: "#C9532B",
+  1: "var(--zone-1)",
+  2: "var(--zone-2)",
+  3: "var(--zone-3)",
+  4: "var(--zone-4)",
+  5: "var(--zone-5)",
 };
 
 function formatZoneBounds(zone: ActivityHrZone): string {
@@ -48,7 +48,7 @@ function HrZoneChart({ zones }: { zones: ActivityHrZone[] }) {
   return (
     <div className="hr-zones-list" role="list" aria-label="Heart rate zones breakdown">
       {zones.map((z) => {
-        const barColor = ZONE_COLORS[z.zone] ?? "#0F6B5E";
+        const barColor = ZONE_COLORS[z.zone] ?? "var(--pine-solid)";
         const widthPct = z.seconds > 0 ? Math.max(3, (z.percentage / maxPct) * 100) : 0;
         const bounds = formatZoneBounds(z);
 
