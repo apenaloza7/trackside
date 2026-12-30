@@ -1002,7 +1002,7 @@ export function Coach({
           type="button"
           className="scroll-bottom-btn"
           style={{
-            bottom: `calc(var(--nav-h) + var(--space-4) + 10px + ${composerHeight}px + 12px + env(safe-area-inset-bottom))`,
+            bottom: `calc(var(--nav-h) + var(--nav-bottom) + 10px + ${composerHeight}px + 12px)`,
           }}
           aria-label="Scroll to latest message"
           title="Scroll to bottom"

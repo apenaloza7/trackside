@@ -232,7 +232,7 @@
 .chat-scroll {
   flex: 1;
   padding: var(--space-4) var(--space-4)
-    calc(var(--nav-h) + 128px + env(safe-area-inset-bottom));
+    calc(var(--nav-h) + var(--nav-bottom) + 116px);
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -637,7 +637,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: calc(var(--nav-h) + 116px + env(safe-area-inset-bottom));
+  height: calc(var(--nav-h) + var(--nav-bottom) + 104px);
   background: linear-gradient(to top, var(--bg-canvas) 66%, transparent);
   pointer-events: none;
   z-index: 12;
@@ -648,8 +648,7 @@
   left: 50%;
   transform: translateX(-50%);
   bottom: calc(
-    var(--nav-h) + var(--space-4) + 10px + 84px + 12px +
-      env(safe-area-inset-bottom)
+    var(--nav-h) + var(--nav-bottom) + 10px + 84px + 12px
   );
   width: 36px;
   height: 36px;
@@ -690,7 +689,7 @@
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(var(--nav-h) + var(--space-4) + 10px + env(safe-area-inset-bottom));
+  bottom: calc(var(--nav-h) + var(--nav-bottom) + 10px);
   width: min(calc(var(--shell-max) - var(--space-8)), calc(100% - var(--space-8)));
   padding: 0;
   border-radius: 24px;
