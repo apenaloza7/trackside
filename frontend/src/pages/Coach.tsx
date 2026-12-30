@@ -376,7 +376,7 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
 
         {messages.length === 0 && !streaming && (
           <div className="empty-state" style={{ textAlign: "left" }}>
-            <h3>{activeThread?.title ?? "Ask your Garmin Coach"}</h3>
+            <h3>{activeThread?.title ?? "Ask your Trackside Coach"}</h3>
             <p>
               Auto mode routes quick stat checks to Haiku and workout design to
               Sonnet. Any workout created waits for your approval before pushing to

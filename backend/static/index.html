@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#F3F5F7" />
+    <meta name="theme-color" content="#EAF0F7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="garminDash" />
+    <meta name="apple-mobile-web-app-title" content="Trackside" />
     <script>
       (function () {
         try {
@@ -24,12 +24,12 @@
           document.documentElement.dataset.theme = theme;
           document.documentElement.style.colorScheme = theme;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", theme === "dark" ? "#0D151E" : "#F3F5F7");
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#0B1019" : "#EAF0F7");
           var statusMeta = document.querySelector(
             'meta[name="apple-mobile-web-app-status-bar-style"]'
           );
           if (statusMeta) {
-            statusMeta.setAttribute("content", theme === "dark" ? "black" : "default");
+            statusMeta.setAttribute("content", theme === "dark" ? "black-translucent" : "default");
           }
         } catch (e) {}
       })();
@@ -40,12 +40,12 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <title>garminDash</title>
-    <script type="module" crossorigin src="/assets/index-D4vNsCGm.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-kTpzyW2I.css">
+    <title>Trackside</title>
+    <script type="module" crossorigin src="/assets/index-DwxlNQfL.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CVa8d4ci.css">
   </head>
   <body>
     <div id="root"></div>

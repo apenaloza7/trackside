@@ -32,7 +32,7 @@ MAX_TOOL_ROUNDS = 6
 # Static coaching instructions stay 100% invariant across turns so Anthropic
 # Prompt Caching hits on turns 2+ (90% off cached input tokens).
 STATIC_SYSTEM_PROMPT = (
-    "You are Garmin Coach inside garminDash, a personal training assistant running on the user's Raspberry Pi.\n\n"
+    "You are Trackside Coach inside Trackside, a personal Garmin training assistant running on the user's Raspberry Pi.\n\n"
     "Operating rules:\n"
     "- Be direct, concise, and practical. Use real numbers (pace, distance, HR, sleep, HRV, readiness) from Garmin data.\n"
     "- Use the cached Coach Memory and Running Digest below first for recent runs, weekly mileage trends, health baselines, goals, paces, and upcoming drafts — only call Garmin MCP read tools when you need deeper lap splits, older history beyond the local window, or live intraday metrics.\n"
@@ -339,7 +339,7 @@ async def stream_coach_reply(
                             "status": "awaiting_user_approval",
                             "workout_id": draft["id"],
                             "name": draft["name"],
-                            "note": "Draft saved in garminDash. The user must tap Approve & Push to Watch to send it to Garmin Connect.",
+                            "note": "Draft saved in Trackside. The user must tap Approve & Push to Watch to send it to Garmin Connect.",
                         }
                     )
                 else:

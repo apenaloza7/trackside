@@ -1,12 +1,19 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { Activity, DailyVolume, DashboardData } from "../api/client";
+import type {
+  Activity,
+  DailyVolume,
+  DashboardData,
+  HealthBaselines,
+} from "../api/client";
 import { ActivityDetailDrawer } from "../components/ActivityDetailDrawer";
 import {
   formatDuration,
   formatMiles,
   formatPace,
   formatShortDate,
+  formatSignedDelta,
+  formatSignedMinutes,
   formatSleepHours,
   formatWeekday,
 } from "../utils/format";
@@ -19,75 +26,222 @@ interface DashboardProps {
   onSync: () => void;
 }
 
-function ReadinessDial({ score }: { score: number | null }) {
-  const radius = 50;
-  const circumference = 2 * Math.PI * radius;
-  const pct = score != null ? Math.max(0, Math.min(100, score)) : 0;
-  const strokeDashoffset = circumference * (1 - pct / 100);
-  const strokeColor =
-    score == null
-      ? "var(--line-strong)"
-      : score >= 70
-        ? "var(--pine)"
-        : score >= 45
-          ? "var(--warn)"
-          : "var(--signal)";
-
-  return (
-    <div className="dial-wrap" aria-label={`Training readiness ${score ?? "unavailable"}`}>
-      <svg width="124" height="124" viewBox="0 0 124 124">
-        <circle
-          cx="62"
-          cy="62"
-          r={radius}
-          fill="none"
-          stroke="var(--dial-track)"
-          strokeWidth="10"
-        />
-        <circle
-          cx="62"
-          cy="62"
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="10"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          transform="rotate(-90 62 62)"
-        />
-      </svg>
-      <div className="dial-center">
-        <span className="dial-score">{score ?? "—"}</span>
-        <span className="dial-unit">Readiness</span>
-      </div>
-    </div>
-  );
+function windowTag(sampleDays: number | null | undefined): string {
+  if (!sampleDays || sampleDays <= 0) return "";
+  return sampleDays >= 10 ? "14d" : `${sampleDays}d`;
 }
 
-function readinessHeadline(score: number | null): { title: string; subtitle: string } {
+function readinessHeadline(score: number | null): {
+  title: string;
+  subtitle: string;
+  tone: "ok" | "warn" | "low" | "neutral";
+  fallbackPill: string;
+} {
   if (score == null) {
     return {
       title: "No health data yet",
       subtitle: "Run a sync to pull readiness, sleep, and HRV from Garmin.",
+      tone: "neutral",
+      fallbackPill: "Waiting for sync",
     };
   }
   if (score >= 75) {
     return {
       title: "Ready for quality work",
       subtitle: "Recovery markers support threshold or interval training.",
+      tone: "ok",
+      fallbackPill: "Optimal readiness",
     };
   }
   if (score >= 50) {
     return {
       title: "Steady aerobic day",
       subtitle: "Keep effort controlled and watch heart rate drift.",
+      tone: "warn",
+      fallbackPill: "Steady readiness",
     };
   }
   return {
     title: "Prioritize recovery",
     subtitle: "Keep mileage light or take an easy mobility day.",
+    tone: "low",
+    fallbackPill: "Recovery focus",
   };
+}
+
+function ReadinessHero({
+  score,
+  sleepSeconds,
+  hrv,
+  hrvStatus,
+  bodyBattery,
+  baselines,
+}: {
+  score: number | null;
+  sleepSeconds: number | null | undefined;
+  hrv: number | null | undefined;
+  hrvStatus: string | null | undefined;
+  bodyBattery: number | null | undefined;
+  baselines: HealthBaselines | null | undefined;
+}) {
+  const hero = readinessHeadline(score);
+  const pct = score != null ? Math.max(0, Math.min(100, score)) : 0;
+
+  const rdBase = baselines?.readiness ?? null;
+  const rdWin = windowTag(rdBase?.sample_days);
+  let pillText = hero.fallbackPill;
+  let pillTone: "ok" | "warn" | "low" | "neutral" = hero.tone;
+
+  if (rdBase) {
+    if (Math.abs(rdBase.delta_pct) <= 2) {
+      pillText = `On ${rdWin} baseline`;
+      pillTone = hero.tone;
+    } else {
+      const sign = rdBase.delta_pct > 0 ? "+" : "−";
+      pillText = `${sign}${Math.abs(rdBase.delta_pct)}% vs ${rdWin} baseline`;
+      pillTone = rdBase.delta_pct >= 0 ? "ok" : score != null && score < 50 ? "low" : "warn";
+    }
+  }
+
+  const sleepBase = baselines?.sleep_seconds ?? null;
+  const sleepDeltaStr = sleepBase ? formatSignedMinutes(sleepBase.delta_minutes) : null;
+  const sleepWin = windowTag(sleepBase?.sample_days);
+
+  const hrvBase = baselines?.hrv ?? null;
+  const hrvDeltaStr = hrvBase ? formatSignedDelta(hrvBase.delta, "ms") : null;
+  const hrvWin = windowTag(hrvBase?.sample_days);
+
+  const batBase = baselines?.body_battery ?? null;
+  const batDeltaStr = batBase ? formatSignedDelta(batBase.delta) : null;
+  const batWin = windowTag(batBase?.sample_days);
+
+  const rangeLow = rdBase ? Math.max(0, Math.min(98, rdBase.range_low)) : null;
+  const rangeHigh = rdBase ? Math.max(0, Math.min(100, rdBase.range_high)) : null;
+  const hasRangeBand = rangeLow != null && rangeHigh != null && rangeHigh > rangeLow;
+
+  return (
+    <section
+      className="hero-instrument"
+      aria-label={`Training readiness ${score ?? "unavailable"}`}
+    >
+      <div className="hero-top-row">
+        <div className="hero-copy">
+          <span className={`hero-delta-pill num ${pillTone}`}>{pillText}</span>
+          <h1>{hero.title}</h1>
+          <p className="hero-sub">{hero.subtitle}</p>
+        </div>
+        <div className="hero-score-col">
+          <span className="hero-score-val num">{score ?? "—"}</span>
+          <span className="hero-score-unit">Readiness</span>
+        </div>
+      </div>
+
+      <div className="readiness-rail-block">
+        <div
+          className="readiness-rail-track"
+          role="progressbar"
+          aria-valuenow={score ?? 0}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Training readiness score"
+        >
+          {hasRangeBand && (
+            <div
+              className="readiness-rail-baseline"
+              style={{
+                left: `${rangeLow}%`,
+                width: `${Math.max(4, rangeHigh - rangeLow)}%`,
+              }}
+              title={`Your ${rdWin} range: ${rangeLow}–${rangeHigh}`}
+            />
+          )}
+          <div
+            className={`readiness-rail-fill ${hero.tone}`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div className="readiness-rail-ticks num">
+          <span>0</span>
+          <span>
+            {hasRangeBand
+              ? `Your ${rdWin} range: ${rangeLow}–${rangeHigh}`
+              : "50"}
+          </span>
+          <span>100</span>
+        </div>
+      </div>
+
+      <div className="metric-strip">
+        <div className="metric-cell">
+          <span className="metric-label">Sleep</span>
+          <span className="metric-value num">{formatSleepHours(sleepSeconds)}</span>
+          {sleepDeltaStr && (
+            <span
+              className={`metric-delta num ${
+                sleepBase && sleepBase.delta_minutes <= -15
+                  ? "down"
+                  : sleepBase && sleepBase.delta_minutes < 3
+                    ? "neutral"
+                    : ""
+              }`}
+            >
+              {sleepDeltaStr === "On baseline"
+                ? `On ${sleepWin} avg`
+                : `${sleepDeltaStr} vs ${sleepWin}`}
+            </span>
+          )}
+        </div>
+
+        <div className="metric-cell">
+          <span className="metric-label">HRV</span>
+          <span className="metric-value num">
+            {hrv != null ? `${Math.round(hrv)} ms` : "—"}
+          </span>
+          {hrvDeltaStr ? (
+            <span
+              className={`metric-delta num ${
+                hrvBase && hrvBase.delta <= -3
+                  ? "down"
+                  : hrvBase && hrvBase.delta <= 0
+                    ? "neutral"
+                    : ""
+              }`}
+            >
+              {hrvDeltaStr === "On baseline"
+                ? `On ${hrvWin} avg`
+                : `${hrvDeltaStr} vs ${hrvWin}`}
+            </span>
+          ) : (
+            hrvStatus && (
+              <span className="metric-delta neutral">{hrvStatus}</span>
+            )
+          )}
+        </div>
+
+        <div className="metric-cell">
+          <span className="metric-label">Battery</span>
+          <span className="metric-value num">
+            {bodyBattery != null ? `${bodyBattery}` : "—"}
+          </span>
+          {batDeltaStr && (
+            <span
+              className={`metric-delta num ${
+                batBase && batBase.delta <= -6
+                  ? "down"
+                  : batBase && batBase.delta <= 0
+                    ? "neutral"
+                    : ""
+              }`}
+            >
+              {batDeltaStr === "On baseline"
+                ? `On ${batWin} avg`
+                : `${batDeltaStr} vs ${batWin}`}
+            </span>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function HybridLoadChart({ days }: { days: DailyVolume[] }) {
@@ -97,10 +251,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
   const chartHeight = chartBottom - chartTop;
   const colWidth = width / Math.max(1, days.length);
 
-  const maxMiles = Math.max(
-    1,
-    ...days.map((d) => d.distance_m / 1609.344)
-  );
+  const maxMiles = Math.max(1, ...days.map((d) => d.distance_m / 1609.344));
 
   const points = days
     .map((day, idx) => {
@@ -109,11 +260,16 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
       const x = idx * colWidth + colWidth / 2;
       const clamped = Math.max(0, Math.min(100, score));
       const y = chartBottom - (clamped / 100) * chartHeight;
-      return { x, y, score, date: day.date };
+      return { x, y, score, date: day.date, isLast: idx === days.length - 1 };
     })
-    .filter((p): p is { x: number; y: number; score: number; date: string } => p !== null);
+    .filter(
+      (p): p is { x: number; y: number; score: number; date: string; isLast: boolean } =>
+        p !== null
+    );
 
-  const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const polylinePoints = points
+    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
 
   return (
     <div className="trend-panel">
@@ -134,6 +290,13 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
         role="img"
         aria-label="Last 7 days miles ran compared with daily training readiness"
       >
+        <defs>
+          <linearGradient id="liquidBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--chart-bar-top)" stopOpacity="0.78" />
+            <stop offset="100%" stopColor="var(--chart-bar-bottom)" stopOpacity="0.22" />
+          </linearGradient>
+        </defs>
+
         {/* Subtle reference rules for readiness 50 and 100 */}
         <line
           x1="8"
@@ -162,14 +325,15 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           strokeWidth="1"
         />
 
-        {/* Daily distance bars */}
+        {/* Daily distance capsule bars */}
         {days.map((day, idx) => {
           const cx = idx * colWidth + colWidth / 2;
           const miles = day.distance_m / 1609.344;
           const hasActivity = day.activity_count > 0 && miles > 0;
+          const isToday = idx === days.length - 1;
           const barW = 24;
           const barH = hasActivity
-            ? Math.max(8, (miles / maxMiles) * (chartHeight - 6))
+            ? Math.max(10, (miles / maxMiles) * (chartHeight - 6))
             : 3;
           const barY = chartBottom - barH;
 
@@ -180,14 +344,14 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 y={barY}
                 width={barW}
                 height={barH}
-                rx={hasActivity ? 4 : 1.5}
-                fill={hasActivity ? "var(--pine-bar-fill)" : "var(--line)"}
-                stroke={hasActivity ? "var(--pine)" : "none"}
-                strokeWidth={hasActivity ? 1.25 : 0}
+                rx={hasActivity ? 7 : 1.5}
+                fill={hasActivity ? "url(#liquidBarGrad)" : "var(--line)"}
               >
                 <title>
                   {day.date}: {hasActivity ? `${miles.toFixed(1)} mi` : "Rest day"}
-                  {day.readiness_score != null ? ` | Readiness ${day.readiness_score}` : ""}
+                  {day.readiness_score != null
+                    ? ` | Readiness ${day.readiness_score}`
+                    : ""}
                 </title>
               </rect>
 
@@ -196,23 +360,24 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
                 x={cx}
                 y={131}
                 textAnchor="middle"
-                fill="var(--muted)"
+                fill={isToday ? "var(--ink)" : "var(--muted)"}
                 fontSize="10.5"
-                fontFamily="Space Grotesk, sans-serif"
-                fontWeight="500"
+                fontFamily="var(--font-sans)"
+                fontWeight={isToday ? "700" : "500"}
               >
                 {formatWeekday(day.date)}
               </text>
 
-              {/* Daily miles label cleanly below weekday */}
+              {/* Daily miles label */}
               <text
                 x={cx}
                 y={147}
                 textAnchor="middle"
-                fill={hasActivity ? "var(--pine)" : "var(--chart-muted)"}
+                fill={hasActivity ? "var(--ink)" : "var(--chart-muted)"}
                 fontSize="10"
-                fontFamily="IBM Plex Mono, monospace"
+                fontFamily="var(--font-sans)"
                 fontWeight={hasActivity ? "600" : "400"}
+                opacity={hasActivity ? "0.85" : "0.75"}
               >
                 {hasActivity ? miles.toFixed(1) : "—"}
               </text>
@@ -225,7 +390,7 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
           <polyline
             fill="none"
             stroke="var(--signal)"
-            strokeWidth="2.25"
+            strokeWidth="2.3"
             strokeLinecap="round"
             strokeLinejoin="round"
             points={polylinePoints}
@@ -238,10 +403,10 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
             <circle
               cx={p.x}
               cy={p.y}
-              r="4"
-              fill="var(--surface)"
-              stroke="var(--signal)"
-              strokeWidth="2.25"
+              r={p.isLast ? "4.3" : "3.8"}
+              fill={p.isLast ? "var(--signal)" : "var(--surface-solid)"}
+              stroke={p.isLast ? "var(--surface-solid)" : "var(--signal)"}
+              strokeWidth="2.2"
             >
               <title>
                 {p.date}: Readiness {p.score}
@@ -252,9 +417,13 @@ function HybridLoadChart({ days }: { days: DailyVolume[] }) {
               y={Math.max(12, p.y - 9)}
               textAnchor="middle"
               fill="var(--signal)"
+              stroke="var(--surface-solid)"
+              strokeWidth="3.2"
+              strokeLinejoin="round"
+              paintOrder="stroke"
               fontSize="10"
-              fontFamily="IBM Plex Mono, monospace"
-              fontWeight="600"
+              fontFamily="var(--font-sans)"
+              fontWeight="700"
             >
               {p.score}
             </text>
@@ -284,7 +453,7 @@ export function Dashboard({
   }
 
   const health = data?.latest_health ?? null;
-  const hero = readinessHeadline(health?.readiness_score ?? null);
+  const baselines = data?.health_baselines ?? null;
   const dailyVolume = data?.daily_volume ?? [];
   const activities = data?.activities ?? [];
 
@@ -299,34 +468,15 @@ export function Dashboard({
         </div>
       )}
 
-      {/* Hero Centerpiece: Precision Readiness Instrument */}
-      <section className="hero-instrument">
-        <ReadinessDial score={health?.readiness_score ?? null} />
-        <div className="hero-copy">
-          <h1>{hero.title}</h1>
-          <p className="hero-sub">{hero.subtitle}</p>
-          <div className="metric-strip">
-            <div className="metric-cell">
-              <span className="metric-label">Sleep</span>
-              <span className="metric-value">
-                {formatSleepHours(health?.sleep_seconds)}
-              </span>
-            </div>
-            <div className="metric-cell">
-              <span className="metric-label">HRV</span>
-              <span className="metric-value">
-                {health?.hrv != null ? `${Math.round(health.hrv)} ms` : "—"}
-              </span>
-            </div>
-            <div className="metric-cell">
-              <span className="metric-label">Battery</span>
-              <span className="metric-value">
-                {health?.body_battery != null ? `${health.body_battery}` : "—"}
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* Hero Centerpiece: Option D+ Apple Liquid Glass Spatial Readiness */}
+      <ReadinessHero
+        score={health?.readiness_score ?? null}
+        sleepSeconds={health?.sleep_seconds}
+        hrv={health?.hrv}
+        hrvStatus={health?.hrv_status}
+        bodyBattery={health?.body_battery}
+        baselines={baselines}
+      />
 
       {/* 7-day Hybrid Readiness vs Miles Chart */}
       <section className="section-block">
@@ -345,9 +495,7 @@ export function Dashboard({
       <section className="section-block">
         <div className="section-header">
           <h2>Recent sessions</h2>
-          <span className="section-meta">
-            Auto-sync 2 PM and 10 PM
-          </span>
+          <span className="section-meta">Tap for splits</span>
         </div>
 
         {activities.length === 0 ? (
@@ -380,7 +528,7 @@ export function Dashboard({
                 >
                   <div className="activity-main">
                     <div className="activity-name">{act.name}</div>
-                    <div className="activity-date">
+                    <div className="activity-date num">
                       {formatShortDate(act.date)}
                       {act.avg_hr ? `  ${act.avg_hr} bpm` : ""}
                     </div>

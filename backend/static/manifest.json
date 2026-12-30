@@ -1,6 +1,6 @@
 {
-  "name": "garminDash",
-  "short_name": "garminDash",
+  "name": "Trackside",
+  "short_name": "Trackside",
   "description": "Personal Garmin telemetry, sync, and AI training coach",
   "start_url": "/",
   "display": "standalone",

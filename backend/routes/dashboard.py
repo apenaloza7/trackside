@@ -22,6 +22,109 @@ _HR_ZONE_LABELS = {
 }
 
 
+def _compute_health_baselines(
+    latest_health: dict[str, Any] | None,
+    health_days: list[dict[str, Any]],
+    min_samples: int = 3,
+) -> dict[str, Any]:
+    """Compute personal multi-day (up to 14d) baselines and deltas vs latest day."""
+    if not latest_health or not health_days:
+        return {
+            "window_days": 0,
+            "readiness": None,
+            "sleep_seconds": None,
+            "hrv": None,
+            "body_battery": None,
+        }
+
+    latest_date = latest_health.get("date")
+    prior_days = [h for h in health_days if h.get("date") != latest_date]
+    pool = prior_days if len(prior_days) >= min_samples else health_days
+
+    def numeric_values(key: str) -> list[float]:
+        vals: list[float] = []
+        for row in pool:
+            raw = row.get(key)
+            if raw is None or isinstance(raw, bool):
+                continue
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if val > 0:
+                vals.append(val)
+        return vals
+
+    def percentile(sorted_vals: list[float], p: float) -> float:
+        if len(sorted_vals) == 1:
+            return sorted_vals[0]
+        idx = p * (len(sorted_vals) - 1)
+        lo = int(idx)
+        hi = min(lo + 1, len(sorted_vals) - 1)
+        frac = idx - lo
+        return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac
+
+    readiness_baseline: dict[str, Any] | None = None
+    latest_rd = latest_health.get("readiness_score")
+    rd_vals = numeric_values("readiness_score")
+    if latest_rd is not None and len(rd_vals) >= min_samples:
+        avg_rd = sum(rd_vals) / len(rd_vals)
+        sorted_rd = sorted(rd_vals)
+        low_rd = int(round(percentile(sorted_rd, 0.15) if len(sorted_rd) >= 5 else sorted_rd[0]))
+        high_rd = int(round(percentile(sorted_rd, 0.85) if len(sorted_rd) >= 5 else sorted_rd[-1]))
+        delta_rd = int(round(float(latest_rd) - avg_rd))
+        delta_pct = int(round(((float(latest_rd) - avg_rd) / avg_rd) * 100)) if avg_rd > 0 else 0
+        readiness_baseline = {
+            "avg": round(avg_rd, 1),
+            "range_low": max(0, min(100, low_rd)),
+            "range_high": max(0, min(100, high_rd)),
+            "delta": delta_rd,
+            "delta_pct": delta_pct,
+            "sample_days": len(rd_vals),
+        }
+
+    sleep_baseline: dict[str, Any] | None = None
+    latest_sleep = latest_health.get("sleep_seconds")
+    sleep_vals = numeric_values("sleep_seconds")
+    if latest_sleep is not None and len(sleep_vals) >= min_samples:
+        avg_sleep = sum(sleep_vals) / len(sleep_vals)
+        sleep_baseline = {
+            "avg": round(avg_sleep, 1),
+            "delta_minutes": int(round((float(latest_sleep) - avg_sleep) / 60.0)),
+            "sample_days": len(sleep_vals),
+        }
+
+    hrv_baseline: dict[str, Any] | None = None
+    latest_hrv = latest_health.get("hrv")
+    hrv_vals = numeric_values("hrv")
+    if latest_hrv is not None and len(hrv_vals) >= min_samples:
+        avg_hrv = sum(hrv_vals) / len(hrv_vals)
+        hrv_baseline = {
+            "avg": round(avg_hrv, 1),
+            "delta": int(round(float(latest_hrv) - avg_hrv)),
+            "sample_days": len(hrv_vals),
+        }
+
+    battery_baseline: dict[str, Any] | None = None
+    latest_bat = latest_health.get("body_battery")
+    bat_vals = numeric_values("body_battery")
+    if latest_bat is not None and len(bat_vals) >= min_samples:
+        avg_bat = sum(bat_vals) / len(bat_vals)
+        battery_baseline = {
+            "avg": round(avg_bat, 1),
+            "delta": int(round(float(latest_bat) - avg_bat)),
+            "sample_days": len(bat_vals),
+        }
+
+    return {
+        "window_days": len(pool),
+        "readiness": readiness_baseline,
+        "sleep_seconds": sleep_baseline,
+        "hrv": hrv_baseline,
+        "body_battery": battery_baseline,
+    }
+
+
 @router.get("/status")
 async def get_status(request: Request) -> dict[str, Any]:
     settings = request.app.state.settings
@@ -114,8 +217,11 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
     ]
     trend_source = populated_days[:7] if populated_days else health_days[:7]
 
+    health_baselines = _compute_health_baselines(latest_health, health_days)
+
     return {
         "latest_health": latest_health,
+        "health_baselines": health_baselines,
         "health_trend": list(reversed(trend_source)),
         "daily_volume": daily_volume,
         "weekly_summary": {

@@ -5,8 +5,8 @@ export type Theme = "light" | "dark";
 export const THEME_STORAGE_KEY = "garmindash.theme";
 
 const THEME_META_COLOR: Record<Theme, string> = {
-  light: "#F3F5F7",
-  dark: "#0D151E",
+  light: "#EAF0F7",
+  dark: "#0B1019",
 };
 
 function getSystemTheme(): Theme {
@@ -45,7 +45,7 @@ export function applyTheme(theme: Theme) {
     'meta[name="apple-mobile-web-app-status-bar-style"]'
   );
   if (statusMeta) {
-    statusMeta.content = theme === "dark" ? "black" : "default";
+    statusMeta.content = theme === "dark" ? "black-translucent" : "default";
   }
 }
 

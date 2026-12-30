@@ -24,7 +24,37 @@ export function formatPace(distanceMeters: number, durationSeconds: number): str
 
 export function formatSleepHours(seconds: number | null | undefined): string {
   if (!seconds || seconds <= 0) return "—";
-  return `${(seconds / 3600).toFixed(1)}h`;
+  const totalMin = Math.round(seconds / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m.toString().padStart(2, "0")}m`;
+}
+
+export function formatSignedMinutes(minutes: number | null | undefined): string | null {
+  if (minutes == null || !Number.isFinite(minutes)) return null;
+  const rounded = Math.round(minutes);
+  if (Math.abs(rounded) < 3) return "On baseline";
+  const sign = rounded > 0 ? "+" : "−";
+  const abs = Math.abs(rounded);
+  if (abs >= 60) {
+    const h = Math.floor(abs / 60);
+    const m = abs % 60;
+    return m > 0 ? `${sign}${h}h ${m}m` : `${sign}${h}h`;
+  }
+  return `${sign}${abs}m`;
+}
+
+export function formatSignedDelta(
+  delta: number | null | undefined,
+  unit = ""
+): string | null {
+  if (delta == null || !Number.isFinite(delta)) return null;
+  const rounded = Math.round(delta);
+  if (rounded === 0) return "On baseline";
+  const sign = rounded > 0 ? "+" : "−";
+  return `${sign}${Math.abs(rounded)}${unit ? ` ${unit}` : ""}`;
 }
 
 export function formatRelativeTime(iso: string | null | undefined): string {

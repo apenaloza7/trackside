@@ -100,8 +100,38 @@ export interface DailyVolume {
   sleep_score: number | null;
 }
 
+export interface ReadinessBaseline {
+  avg: number;
+  range_low: number;
+  range_high: number;
+  delta: number;
+  delta_pct: number;
+  sample_days: number;
+}
+
+export interface SleepBaseline {
+  avg: number;
+  delta_minutes: number;
+  sample_days: number;
+}
+
+export interface NumericBaseline {
+  avg: number;
+  delta: number;
+  sample_days: number;
+}
+
+export interface HealthBaselines {
+  window_days: number;
+  readiness: ReadinessBaseline | null;
+  sleep_seconds: SleepBaseline | null;
+  hrv: NumericBaseline | null;
+  body_battery: NumericBaseline | null;
+}
+
 export interface DashboardData {
   latest_health: DailyHealth | null;
+  health_baselines?: HealthBaselines | null;
   health_trend: DailyHealth[];
   daily_volume: DailyVolume[];
   weekly_summary: {

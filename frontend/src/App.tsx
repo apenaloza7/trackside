@@ -76,7 +76,7 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-group">
-          <span className="brand-mark">garminDash</span>
+          <span className="brand-mark">Trackside</span>
           <span className="sync-stamp">
             {formatRelativeTime(dashboard?.last_sync?.ran_at)}
           </span>
@@ -133,7 +133,7 @@ export function App() {
           className={`nav-item ${tab === "today" ? "active" : ""}`}
           onClick={() => setTab("today")}
         >
-          <Activity size={20} />
+          <Activity size={17} />
           <span>Today</span>
         </button>
 
@@ -142,7 +142,7 @@ export function App() {
           className={`nav-item ${tab === "coach" ? "active" : ""}`}
           onClick={() => setTab("coach")}
         >
-          <MessageSquare size={20} />
+          <MessageSquare size={17} />
           <span>Coach</span>
         </button>
 
@@ -151,7 +151,7 @@ export function App() {
           className={`nav-item ${tab === "workouts" ? "active" : ""}`}
           onClick={() => setTab("workouts")}
         >
-          <Dumbbell size={20} />
+          <Dumbbell size={17} />
           <span>Workouts</span>
           {pendingCount > 0 && <span className="nav-badge">{pendingCount}</span>}
         </button>
