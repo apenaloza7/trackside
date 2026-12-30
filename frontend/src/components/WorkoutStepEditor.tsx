@@ -23,6 +23,7 @@ interface WorkoutStepEditorProps {
   toolName: string;
   payload: Record<string, unknown>;
   editing: boolean;
+  hideSummaryBar?: boolean;
   onChangePayload: (nextPayload: Record<string, unknown>) => void;
 }
 
@@ -521,6 +522,7 @@ export function WorkoutStepEditor({
   toolName,
   payload,
   editing,
+  hideSummaryBar = false,
   onChangePayload,
 }: WorkoutStepEditorProps) {
   const parsed = parseWorkoutPayload(toolName, payload);
@@ -551,24 +553,26 @@ export function WorkoutStepEditor({
 
   return (
     <div className="workout-breakdown">
-      <div className="workout-summary-bar">
-        {parsed.sportLabel && (
-          <span className="summary-sport-pill">{parsed.sportLabel}</span>
-        )}
-        <div className="summary-stats num">
-          {totalChips.map((chip, idx) => (
-            <span key={idx} className="summary-stat-item">
-              {chip}
-            </span>
-          ))}
-          {parsed.summary.totalSteps > 0 && (
-            <span className="summary-stat-item muted">
-              {parsed.summary.totalSteps}{" "}
-              {parsed.summary.totalSteps === 1 ? "step" : "steps"}
-            </span>
+      {!hideSummaryBar && (
+        <div className="workout-summary-bar">
+          {parsed.sportLabel && (
+            <span className="summary-sport-pill">{parsed.sportLabel}</span>
           )}
+          <div className="summary-stats num">
+            {totalChips.map((chip, idx) => (
+              <span key={idx} className="summary-stat-item">
+                {chip}
+              </span>
+            ))}
+            {parsed.summary.totalSteps > 0 && (
+              <span className="summary-stat-item muted">
+                {parsed.summary.totalSteps}{" "}
+                {parsed.summary.totalSteps === 1 ? "step" : "steps"}
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="workout-steps">
         {parsed.blocks.map((block) =>

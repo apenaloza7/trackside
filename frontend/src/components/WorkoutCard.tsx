@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Calendar,
   Check,
+  ChevronDown,
   Code2,
   Pencil,
   Save,
@@ -16,14 +17,27 @@ import {
   type WorkoutItem,
 } from "../api/client";
 import { formatLongDate } from "../utils/format";
+import {
+  formatSummaryTotals,
+  parseWorkoutPayload,
+} from "../utils/workoutSteps";
 import { WorkoutStepEditor } from "./WorkoutStepEditor";
 
 interface WorkoutCardProps {
   workout: WorkoutItem;
   onUpdated: (workout: WorkoutItem) => void;
+  collapsible?: boolean;
+  defaultExpanded?: boolean;
 }
 
-export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
+export function WorkoutCard({
+  workout,
+  onUpdated,
+  collapsible = false,
+  defaultExpanded = true,
+}: WorkoutCardProps) {
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(!collapsible || defaultExpanded);
   const [name, setName] = useState(workout.name);
   const [description, setDescription] = useState(workout.description);
   const [scheduledDate, setScheduledDate] = useState(workout.scheduled_date ?? "");
@@ -39,6 +53,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
 
   const isDraft = workout.status === "draft" || workout.status === "failed";
   const busy = busyMode !== null;
+  const isExpanded = !collapsible || expanded;
 
   useEffect(() => {
     if (!editing) {
@@ -144,40 +159,18 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
   const shownPayload = editing ? draftPayload : workout.payload;
   const statusInfo = statusMeta[workout.status];
 
-  return (
-    <article className="workout-card">
-      <div className="workout-card-head">
-        <h3 className="workout-title">{editing ? name || workout.name : workout.name}</h3>
-        <span className={`pill workout-status-pill ${statusInfo.tone}`.trim()}>
-          {statusInfo.label}
-        </span>
-      </div>
+  const parsedCompact = useMemo(() => {
+    if (!collapsible) return null;
+    const parsed = parseWorkoutPayload(workout.tool_name, shownPayload);
+    return {
+      sportLabel: parsed.sportLabel,
+      totalChips: formatSummaryTotals(parsed.summary),
+      totalSteps: parsed.summary.totalSteps,
+    };
+  }, [collapsible, workout.tool_name, shownPayload]);
 
-      <div className="workout-meta-strip">
-        {activeDate ? (
-          <span className="pill ok">
-            <Calendar size={14} strokeWidth={1.75} />
-            <span>{formatLongDate(activeDate)}</span>
-          </span>
-        ) : (
-          isDraft && (
-            <span className="pill">
-              <Calendar size={14} strokeWidth={1.75} />
-              <span>Unscheduled</span>
-            </span>
-          )
-        )}
-
-        {hasChanges && editing && <span className="pill warn">Unsaved edits</span>}
-
-        {justSaved && !editing && (
-          <span className="pill ok">
-            <Check size={14} strokeWidth={1.75} />
-            <span>Saved</span>
-          </span>
-        )}
-      </div>
-
+  const cardBody = (
+    <>
       {!editing && workout.description && (
         <p className="workout-desc">{workout.description}</p>
       )}
@@ -238,6 +231,7 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
         toolName={workout.tool_name}
         payload={shownPayload}
         editing={editing && isDraft}
+        hideSummaryBar={collapsible}
         onChangePayload={setDraftPayload}
       />
 
@@ -367,6 +361,129 @@ export function WorkoutCard({ workout, onUpdated }: WorkoutCardProps) {
           </button>
         </div>
       )}
+    </>
+  );
+
+  if (collapsible) {
+    return (
+      <article
+        className={`workout-card workout-card-collapsible${isExpanded ? " is-expanded" : ""}`}
+      >
+        <button
+          type="button"
+          className="workout-collapse-trigger"
+          aria-expanded={isExpanded}
+          aria-controls={detailsId}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <div className="workout-card-head">
+            <h3 className="workout-title">
+              {editing ? name || workout.name : workout.name}
+            </h3>
+            <span className="workout-head-right">
+              <span className={`pill workout-status-pill ${statusInfo.tone}`.trim()}>
+                {statusInfo.label}
+              </span>
+              <ChevronDown
+                size={16}
+                strokeWidth={2}
+                className="workout-chevron"
+                aria-hidden="true"
+              />
+            </span>
+          </div>
+
+          <div className="workout-compact-meta num">
+            {activeDate ? (
+              <span className="workout-compact-item is-scheduled">
+                <Calendar size={13} strokeWidth={1.85} aria-hidden="true" />
+                <span>{formatLongDate(activeDate)}</span>
+              </span>
+            ) : (
+              isDraft && (
+                <span className="workout-compact-item muted">
+                  <Calendar size={13} strokeWidth={1.85} aria-hidden="true" />
+                  <span>Unscheduled</span>
+                </span>
+              )
+            )}
+
+            {parsedCompact?.sportLabel && (
+              <span className="workout-compact-item strong">
+                {parsedCompact.sportLabel}
+              </span>
+            )}
+
+            {parsedCompact?.totalChips.map((chip, idx) => (
+              <span key={idx} className="workout-compact-item">
+                {chip}
+              </span>
+            ))}
+
+            {parsedCompact && parsedCompact.totalSteps > 0 && (
+              <span className="workout-compact-item muted">
+                {parsedCompact.totalSteps}{" "}
+                {parsedCompact.totalSteps === 1 ? "step" : "steps"}
+              </span>
+            )}
+
+            {hasChanges && editing && (
+              <span className="pill warn workout-compact-badge">Unsaved</span>
+            )}
+
+            {justSaved && !editing && (
+              <span className="pill ok workout-compact-badge">
+                <Check size={12} strokeWidth={2} aria-hidden="true" />
+                <span>Saved</span>
+              </span>
+            )}
+          </div>
+        </button>
+
+        {isExpanded && (
+          <div id={detailsId} className="workout-collapse-body">
+            {cardBody}
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  return (
+    <article className="workout-card">
+      <div className="workout-card-head">
+        <h3 className="workout-title">{editing ? name || workout.name : workout.name}</h3>
+        <span className={`pill workout-status-pill ${statusInfo.tone}`.trim()}>
+          {statusInfo.label}
+        </span>
+      </div>
+
+      <div className="workout-meta-strip">
+        {activeDate ? (
+          <span className="pill ok">
+            <Calendar size={14} strokeWidth={1.75} />
+            <span>{formatLongDate(activeDate)}</span>
+          </span>
+        ) : (
+          isDraft && (
+            <span className="pill">
+              <Calendar size={14} strokeWidth={1.75} />
+              <span>Unscheduled</span>
+            </span>
+          )
+        )}
+
+        {hasChanges && editing && <span className="pill warn">Unsaved edits</span>}
+
+        {justSaved && !editing && (
+          <span className="pill ok">
+            <Check size={14} strokeWidth={1.75} />
+            <span>Saved</span>
+          </span>
+        )}
+      </div>
+
+      {cardBody}
     </article>
   );
 }

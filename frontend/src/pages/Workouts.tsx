@@ -59,7 +59,13 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
           </div>
           <div className="card-stack">
             {pending.map((wk) => (
-              <WorkoutCard key={wk.id} workout={wk} onUpdated={handleUpdated} />
+              <WorkoutCard
+                key={wk.id}
+                workout={wk}
+                onUpdated={handleUpdated}
+                collapsible
+                defaultExpanded={false}
+              />
             ))}
           </div>
         </section>
@@ -73,7 +79,13 @@ export function Workouts({ onGoToCoach, onWorkoutChanged }: WorkoutsProps) {
           </div>
           <div className="card-stack">
             {history.map((wk) => (
-              <WorkoutCard key={wk.id} workout={wk} onUpdated={handleUpdated} />
+              <WorkoutCard
+                key={wk.id}
+                workout={wk}
+                onUpdated={handleUpdated}
+                collapsible
+                defaultExpanded={false}
+              />
             ))}
           </div>
         </section>
