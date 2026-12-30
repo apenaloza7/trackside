@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Download,
   History,
   RefreshCw,
   RotateCcw,
@@ -17,7 +16,6 @@ import {
   fetchCoachMemory,
   revertCoachMemory,
   saveCoachMemory,
-  triggerBackfillSync,
   type CoachMemoryResponse,
   type CoachMemoryRevision,
 } from "../api/client";
@@ -28,7 +26,6 @@ type MemoryTab = "memory" | "digest";
 interface CoachMemorySheetProps {
   open: boolean;
   onClose: () => void;
-  onSynced?: () => void;
 }
 
 function sourceLabel(source: string): string {
@@ -42,7 +39,6 @@ function sourceLabel(source: string): string {
 export function CoachMemorySheet({
   open,
   onClose,
-  onSynced,
 }: CoachMemorySheetProps) {
   const [tab, setTab] = useState<MemoryTab>("memory");
   const [data, setData] = useState<CoachMemoryResponse | null>(null);
@@ -50,7 +46,6 @@ export function CoachMemorySheet({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [revertingId, setRevertingId] = useState<number | null>(null);
-  const [backfilling, setBackfilling] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,27 +130,6 @@ export function CoachMemorySheet({
       setError(err instanceof Error ? err.message : "Could not revert memory.");
     } finally {
       setRevertingId(null);
-    }
-  }
-
-  async function handleBackfill() {
-    if (backfilling) return;
-    setBackfilling(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const run = await triggerBackfillSync(56, 28);
-      if (run.status === "error") {
-        setError(run.details || "Backfill failed.");
-      } else {
-        setNotice(run.details || `Backfill complete (${run.items_added} new).`);
-        await loadMemory();
-        onSynced?.();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Backfill sync failed.");
-    } finally {
-      setBackfilling(false);
     }
   }
 
@@ -391,23 +365,11 @@ export function CoachMemorySheet({
                 <button
                   type="button"
                   className="btn-ghost memory-btn"
-                  disabled={loading || backfilling}
+                  disabled={loading}
                   onClick={() => void loadMemory()}
                 >
                   <RefreshCw size={13} className={loading ? "spin" : ""} />
                   <span>Refresh</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary memory-btn"
-                  disabled={backfilling || loading}
-                  onClick={handleBackfill}
-                  title="Pull up to 8 weeks of activities, 28 days of health, race predictions, and training status into SQLite"
-                >
-                  <Download size={13} className={backfilling ? "spin" : ""} />
-                  <span>
-                    {backfilling ? "Backfilling..." : "Backfill 8 weeks"}
-                  </span>
                 </button>
               </div>
             </>

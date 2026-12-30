@@ -389,16 +389,6 @@ export function triggerManualSync(): Promise<SyncRun> {
   return apiJson<SyncRun>("/api/sync?trigger=manual", { method: "POST" });
 }
 
-export function triggerBackfillSync(
-  activityDays = 56,
-  healthDays = 28
-): Promise<SyncRun> {
-  return apiJson<SyncRun>(
-    `/api/sync?trigger=manual&activity_days=${activityDays}&health_days=${healthDays}`,
-    { method: "POST" }
-  );
-}
-
 export function fetchCoachMemory(): Promise<CoachMemoryResponse> {
   return apiJson<CoachMemoryResponse>("/api/memory");
 }

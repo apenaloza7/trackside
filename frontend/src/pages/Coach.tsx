@@ -554,7 +554,6 @@ export function Coach({ onWorkoutChanged }: CoachProps) {
       <CoachMemorySheet
         open={memoryOpen}
         onClose={() => setMemoryOpen(false)}
-        onSynced={onWorkoutChanged}
       />
     </>
   );
