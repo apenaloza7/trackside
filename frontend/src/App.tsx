@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Dumbbell, MessageSquare } from "lucide-react";
+import { Activity, Dumbbell, MessageSquare, Moon, Sun } from "lucide-react";
 import {
   fetchDashboard,
   triggerManualSync,
@@ -12,10 +12,12 @@ import { Coach } from "./pages/Coach";
 import { Dashboard } from "./pages/Dashboard";
 import { Workouts } from "./pages/Workouts";
 import { formatRelativeTime } from "./utils/format";
+import { useTheme } from "./utils/theme";
 
 type Tab = "today" | "coach" | "workouts";
 
 export function App() {
+  const { theme, toggleTheme } = useTheme();
   const [tab, setTab] = useState<Tab>("today");
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,6 +82,17 @@ export function App() {
           </span>
         </div>
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="btn-theme"
+            onClick={toggleTheme}
+            aria-label={
+              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+            }
+            title={theme === "dark" ? "Light mode" : "Dark mode"}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
           <button
             type="button"
             className={`btn-status ${statusOpen ? "open" : ""}`}
