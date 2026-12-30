@@ -174,6 +174,7 @@ export interface ChatUsage {
   output_tokens?: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  web_search_requests?: number;
 }
 
 export interface ChatMessage {
@@ -373,7 +374,7 @@ export interface CoachMemoryResponse {
 }
 
 export type StreamEvent =
-  | { type: "meta"; model: string; tier: "fast" | "coach"; mode: ModelMode; reason: string }
+  | { type: "meta"; model: string; tier: "fast" | "coach"; mode: ModelMode; reason: string; web_search?: boolean }
   | { type: "tool_start"; name: string; input: Record<string, unknown> }
   | { type: "tool_end"; name: string; is_write_draft: boolean; summary: string }
   | { type: "memory_updated"; section: string; reason: string; revision_id?: number | null }
@@ -529,12 +530,18 @@ export async function streamChat(
   mode: ModelMode,
   onEvent: (event: StreamEvent) => void,
   sessionId = "default",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  webSearch = false
 ): Promise<void> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, mode, session_id: sessionId }),
+    body: JSON.stringify({
+      message,
+      mode,
+      session_id: sessionId,
+      web_search: webSearch,
+    }),
     signal,
   });
 

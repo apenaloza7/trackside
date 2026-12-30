@@ -18,6 +18,7 @@ from backend.agent.router import ModelMode, choose_model
 from backend.agent.tool_registry import (
     SEARCH_TOOL_NAME,
     UPDATE_MEMORY_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
     ToolRegistry,
 )
 from backend.agent.write_gate import intercept_write_tool, is_write_tool
@@ -41,8 +42,12 @@ STATIC_SYSTEM_PROMPT = (
     "- When designing a workout to send to the watch, call the appropriate Garmin workout creation/scheduling tool. The system automatically saves it as a draft for the user's one-tap approval before pushing to Garmin Connect — never claim it is already on the watch until the user approves it.\n"
     "- Workout effort targets: default running (and other pace-based) workout efforts to **pace** instead of heart rate, unless the user explicitly asks for HR targets or HR is genuinely necessary (e.g. heat/humidity or hilly terrain where pace is misleading, aerobic base/cardiac-drift control, fatigue/illness/return-to-run recovery caps where holding a pace risks overreaching, or walking/cross-training). Whenever you choose HR targets because you deem them necessary rather than explicitly requested, briefly tell the user why HR is the better choice for that workout.\n"
     "- Building pace-targeted workouts: `create_run_workout` and `create_run_interval_workout` only support HR targets — reserve them for HR-targeted runs. For pace-targeted running workouts, call `upload_workout` with Garmin's `workout_data` DTO JSON using `\"targetType\": {\"workoutTargetTypeId\": 6, \"workoutTargetTypeKey\": \"pace.zone\"}` and step-level speeds in m/s (`targetValueOne` = slower speed m/s, `targetValueTwo` = faster speed m/s; `m/s = 1609.344 / sec_per_mile` or `1000 / sec_per_km`). Number `stepOrder` depth-first from 1 across the whole workout; for `RepeatGroupDTO`, include `stepType` id 6 (`\"repeat\"`), `numberOfIterations`, `endCondition` id 7 (`\"iterations\"`), and matching `endConditionValue`. Base pace targets on recent Garmin runs or race predictions when available, and keep warmup/cooldown/recovery steps open (`no.target`) or at an easy pace range.\n"
+    "- Web search: when the `web_search` tool is enabled for a turn, use it for up-to-date external information (race dates/courses, weather, running shoes/gear, nutrition, or training research) rather than guessing; still prefer Garmin data and Coach Memory for the athlete's own metrics.\n"
     "- Format paces clearly (min/mi or min/km matching the user's phrasing) and use clean Markdown (bold, short lists, compact tables when comparing splits) tailored for an iPhone screen."
 )
+
+# Anthropic server-side web search pricing: $10.00 per 1,000 successful searches.
+WEB_SEARCH_COST_PER_REQUEST_USD = 0.01
 
 # Per-million-token USD pricing: (input, cache_write_5m, cache_read, output).
 # Supports current 5.5/5.6 pricing as well as legacy 4.5/4.6 model IDs.
@@ -61,13 +66,16 @@ def _resolve_pricing(model: str) -> tuple[float, float, float, float]:
 
 def estimate_usage_cost_usd(model: str, usage: dict[str, int]) -> float:
     inp_rate, cache_w_rate, cache_r_rate, out_rate = _resolve_pricing(model)
-    total = (
+    token_cost = (
         usage.get("input_tokens", 0) * inp_rate
         + usage.get("cache_creation_input_tokens", 0) * cache_w_rate
         + usage.get("cache_read_input_tokens", 0) * cache_r_rate
         + usage.get("output_tokens", 0) * out_rate
     ) / 1_000_000.0
-    return round(total, 6)
+    web_search_cost = (
+        usage.get("web_search_requests", 0) * WEB_SEARCH_COST_PER_REQUEST_USD
+    )
+    return round(token_cost + web_search_cost, 6)
 
 
 def _build_cached_context_block(memory_text: str, digest_markdown: str) -> str:
@@ -146,6 +154,7 @@ async def stream_coach_reply(
     message: str,
     mode: ModelMode,
     session_id: str,
+    web_search: bool = False,
     settings: Settings,
     db: Database,
     mcp: GarminMCPClient,
@@ -165,6 +174,7 @@ async def stream_coach_reply(
         "tier": decision.tier,
         "mode": decision.mode_requested,
         "reason": decision.reason,
+        "web_search": web_search,
     }
 
     await db.add_chat_message("user", message, session_id=session_id)
@@ -207,16 +217,23 @@ async def stream_coach_reply(
     accumulated_text: list[str] = []
     recorded_tools: list[dict[str, Any]] = []
     created_workout_ids: list[str] = []
+    cited_sources: list[tuple[str, str]] = []
+    seen_citation_urls: set[str] = set()
     total_usage: dict[str, int] = {
         "input_tokens": 0,
         "output_tokens": 0,
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
+        "web_search_requests": 0,
     }
 
     try:
         for round_idx in range(MAX_TOOL_ROUNDS):
-            tools = registry.build_anthropic_tools(unlocked_tools)
+            tools = registry.build_anthropic_tools(
+                unlocked_tools,
+                web_search=web_search,
+                timezone=settings.tz,
+            )
             kwargs: dict[str, Any] = {
                 "model": decision.model,
                 "max_tokens": 1600,
@@ -226,19 +243,101 @@ async def stream_coach_reply(
             if tools:
                 kwargs["tools"] = tools
 
-            round_started_text = False
+            need_text_separator = round_idx > 0 and bool(accumulated_text)
+            server_tool_queries: dict[str, str] = {}
             async with client.messages.stream(**kwargs) as stream:
-                async for text_chunk in stream.text_stream:
-                    # Insert clean paragraph break between pre-tool and post-tool text rounds
-                    if not round_started_text and round_idx > 0 and accumulated_text:
-                        so_far = "".join(accumulated_text)
-                        if so_far.strip() and not so_far.endswith("\n\n"):
-                            sep = "\n" if so_far.endswith("\n") else "\n\n"
-                            accumulated_text.append(sep)
-                            yield {"type": "delta", "text": sep}
-                    round_started_text = True
-                    accumulated_text.append(text_chunk)
-                    yield {"type": "delta", "text": text_chunk}
+                async for event in stream:
+                    ev_type = getattr(event, "type", None)
+                    if ev_type == "text":
+                        text_chunk = getattr(event, "text", "")
+                        if not text_chunk:
+                            continue
+                        # Insert clean paragraph break between pre-tool and post-tool text
+                        if need_text_separator and accumulated_text:
+                            so_far = "".join(accumulated_text)
+                            if so_far.strip() and not so_far.endswith("\n\n"):
+                                sep = "\n" if so_far.endswith("\n") else "\n\n"
+                                accumulated_text.append(sep)
+                                yield {"type": "delta", "text": sep}
+                        need_text_separator = False
+                        accumulated_text.append(text_chunk)
+                        yield {"type": "delta", "text": text_chunk}
+                    elif ev_type == "content_block_start":
+                        blk = getattr(event, "content_block", None)
+                        blk_type = getattr(blk, "type", None)
+                        if blk_type == "server_tool_use":
+                            if accumulated_text:
+                                need_text_separator = True
+                            st_name = str(
+                                getattr(blk, "name", WEB_SEARCH_TOOL_NAME)
+                                or WEB_SEARCH_TOOL_NAME
+                            )
+                            yield {"type": "tool_start", "name": st_name, "input": {}}
+                        elif blk_type == "web_search_tool_result":
+                            if accumulated_text:
+                                need_text_separator = True
+                    elif ev_type == "content_block_stop":
+                        blk = getattr(event, "content_block", None)
+                        blk_type = getattr(blk, "type", None)
+                        if blk_type == "server_tool_use":
+                            st_id = str(getattr(blk, "id", "") or "")
+                            st_input = getattr(blk, "input", None)
+                            if st_id and isinstance(st_input, dict):
+                                query = str(st_input.get("query", "") or "").strip()
+                                if query:
+                                    server_tool_queries[st_id] = query
+                        elif blk_type == "web_search_tool_result":
+                            st_id = str(getattr(blk, "tool_use_id", "") or "")
+                            query = server_tool_queries.get(st_id, "")
+                            res_content = getattr(blk, "content", None)
+                            if isinstance(res_content, list):
+                                count = len(res_content)
+                                count_label = (
+                                    f"{count} {'result' if count == 1 else 'results'}"
+                                )
+                                summary = (
+                                    f'"{query}" ({count_label})'
+                                    if query
+                                    else count_label
+                                )
+                            else:
+                                err_code = (
+                                    getattr(res_content, "error_code", None)
+                                    or "failed"
+                                )
+                                summary = (
+                                    f'"{query}" (error: {err_code})'
+                                    if query
+                                    else f"Error: {err_code}"
+                                )
+                            recorded_tools.append(
+                                {
+                                    "name": WEB_SEARCH_TOOL_NAME,
+                                    "is_write_draft": False,
+                                    "summary": summary,
+                                }
+                            )
+                            yield {
+                                "type": "tool_end",
+                                "name": WEB_SEARCH_TOOL_NAME,
+                                "is_write_draft": False,
+                                "summary": summary,
+                            }
+                        elif blk_type == "text":
+                            for cit in getattr(blk, "citations", None) or []:
+                                if (
+                                    getattr(cit, "type", None)
+                                    != "web_search_result_location"
+                                ):
+                                    continue
+                                url = str(getattr(cit, "url", "") or "").strip()
+                                title = str(getattr(cit, "title", "") or "").strip()
+                                if (
+                                    url.startswith(("http://", "https://"))
+                                    and url not in seen_citation_urls
+                                ):
+                                    seen_citation_urls.add(url)
+                                    cited_sources.append((title or url, url))
                 final_msg = await stream.get_final_message()
 
             usage_obj = getattr(final_msg, "usage", None)
@@ -251,9 +350,25 @@ async def stream_coach_reply(
                 total_usage["cache_read_input_tokens"] += int(
                     getattr(usage_obj, "cache_read_input_tokens", 0) or 0
                 )
+                server_tool_use = getattr(usage_obj, "server_tool_use", None)
+                if server_tool_use is not None:
+                    total_usage["web_search_requests"] += int(
+                        getattr(server_tool_use, "web_search_requests", 0) or 0
+                    )
 
             tool_uses = [b for b in final_msg.content if b.type == "tool_use"]
             if not tool_uses:
+                if getattr(final_msg, "stop_reason", None) == "pause_turn":
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": [
+                                b.model_dump(exclude_none=True)
+                                for b in final_msg.content
+                            ],
+                        }
+                    )
+                    continue
                 break
 
             messages.append(
@@ -375,6 +490,25 @@ async def stream_coach_reply(
             messages.append({"role": "user", "content": tool_results_blocks})
             if tools_expanded:
                 messages = _strip_thinking_blocks(messages)
+
+        body_text = "".join(accumulated_text).strip()
+        if cited_sources and body_text:
+            missing_sources = [
+                (title, url) for title, url in cited_sources if url not in body_text
+            ]
+            if missing_sources:
+                source_lines = ["\n\n**Sources**"]
+                for title, url in missing_sources[:8]:
+                    safe_title = (
+                        title.replace("[", "(")
+                        .replace("]", ")")
+                        .replace("\n", " ")
+                        .strip()
+                    )
+                    source_lines.append(f"- [{safe_title}]({url})")
+                sources_md = "\n".join(source_lines)
+                accumulated_text.append(sources_md)
+                yield {"type": "delta", "text": sources_md}
 
         full_reply = "".join(accumulated_text).strip() or "Done."
         cost_usd = estimate_usage_cost_usd(decision.model, total_usage)

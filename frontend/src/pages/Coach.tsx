@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   Footprints,
+  Globe,
   HeartPulse,
   MessageSquare,
   Moon,
@@ -21,7 +22,7 @@ import {
   Sun,
   Timer,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   clearChatHistory,
@@ -55,6 +56,15 @@ interface CoachProps {
 }
 
 const ACTIVE_THREAD_STORAGE_KEY = "garmindash.active_thread_id";
+const WEB_SEARCH_STORAGE_KEY = "garmindash.web_search_enabled";
+
+const MARKDOWN_COMPONENTS: Components = {
+  a: ({ href, children, ...props }) => (
+    <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+      {children}
+    </a>
+  ),
+};
 
 const STARTER_PROMPTS = [
   {
@@ -87,9 +97,31 @@ function saveThreadId(threadId: string) {
   }
 }
 
+function readSavedWebSearch(): boolean {
+  try {
+    return window.localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function saveWebSearch(enabled: boolean) {
+  try {
+    window.localStorage.setItem(WEB_SEARCH_STORAGE_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
+
 function usageTooltip(msg: ChatMessage): string | undefined {
   const u = msg.usage;
-  if (!u || (!u.input_tokens && !u.output_tokens && !u.cache_read_input_tokens)) {
+  if (
+    !u ||
+    (!u.input_tokens &&
+      !u.output_tokens &&
+      !u.cache_read_input_tokens &&
+      !u.web_search_requests)
+  ) {
     return undefined;
   }
   const parts = [
@@ -98,6 +130,7 @@ function usageTooltip(msg: ChatMessage): string | undefined {
   ];
   if (u.cache_read_input_tokens) parts.push(`Cache hit: ${u.cache_read_input_tokens}`);
   if (u.cache_creation_input_tokens) parts.push(`Cache write: ${u.cache_creation_input_tokens}`);
+  if (u.web_search_requests) parts.push(`Web: ${u.web_search_requests}`);
   return parts.join(" | ");
 }
 
@@ -135,6 +168,7 @@ export function Coach({
   systemHealth,
 }: CoachProps) {
   const [mode, setMode] = useState<ModelMode>("auto");
+  const [webSearch, setWebSearch] = useState<boolean>(() => readSavedWebSearch());
   const [hasKey, setHasKey] = useState(true);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -479,7 +513,8 @@ export function Coach({
           }
         },
         targetSessionId,
-        controller.signal
+        controller.signal,
+        webSearch
       );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -849,7 +884,10 @@ export function Coach({
                 {msg.role === "assistant" ? (
                   <>
                     <div className="md-body">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={MARKDOWN_COMPONENTS}
+                      >
                         {msg.content}
                       </ReactMarkdown>
                     </div>
@@ -910,7 +948,10 @@ export function Coach({
               <ToolBadge tools={streamTools} runningTool={runningTool} />
               {streamText ? (
                 <div className="md-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={MARKDOWN_COMPONENTS}
+                  >
                     {streamText}
                   </ReactMarkdown>
                 </div>
@@ -922,7 +963,13 @@ export function Coach({
                     <span />
                   </span>
                   <span>
-                    {runningTool ? "Checking Garmin data..." : "Thinking..."}
+                    {runningTool === "web_search"
+                      ? "Searching the web..."
+                      : runningTool === "update_coach_memory"
+                        ? "Updating coach memory..."
+                        : runningTool
+                          ? "Checking Garmin data..."
+                          : "Thinking..."}
                   </span>
                 </div>
               )}
@@ -1015,117 +1062,142 @@ export function Coach({
           />
 
           <div className="composer-toolbar">
-            <div className="composer-toolbar-left" ref={quickMenuRef}>
+            <div className="composer-toolbar-left">
+              <div className="composer-quick-wrap" ref={quickMenuRef}>
+                <button
+                  type="button"
+                  className={`composer-plus-btn ${quickMenuOpen ? "open" : ""}`}
+                  disabled={!hasKey || streaming}
+                  aria-label="Quick coach actions"
+                  aria-haspopup="menu"
+                  aria-expanded={quickMenuOpen}
+                  title="Quick actions"
+                  onClick={() => setQuickMenuOpen((prev) => !prev)}
+                >
+                  <Plus size={18} strokeWidth={2} />
+                </button>
+
+                {quickMenuOpen && (
+                  <div
+                    className="composer-quick-menu"
+                    role="menu"
+                    aria-label="Quick coach actions"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="composer-quick-item"
+                      onClick={() =>
+                        insertPromptDraft("Build a watch workout for ")
+                      }
+                    >
+                      <span className="composer-quick-icon" aria-hidden="true">
+                        <Timer size={15} strokeWidth={1.85} />
+                      </span>
+                      <span className="composer-quick-copy">
+                        <span className="composer-quick-title">Draft workout</span>
+                        <span className="composer-quick-desc">
+                          Structured intervals ready for Garmin
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="composer-quick-item"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        sendPrompt(
+                          "How is my recovery looking today based on sleep and HRV?"
+                        );
+                      }}
+                    >
+                      <span className="composer-quick-icon" aria-hidden="true">
+                        <HeartPulse size={15} strokeWidth={1.85} />
+                      </span>
+                      <span className="composer-quick-copy">
+                        <span className="composer-quick-title">
+                          Recovery check
+                        </span>
+                        <span className="composer-quick-desc">
+                          Sleep, HRV &amp; readiness guidance
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="composer-quick-item"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        sendPrompt(
+                          "Review my most recent run, pacing splits, and heart rate drift."
+                        );
+                      }}
+                    >
+                      <span className="composer-quick-icon" aria-hidden="true">
+                        <Activity size={15} strokeWidth={1.85} />
+                      </span>
+                      <span className="composer-quick-copy">
+                        <span className="composer-quick-title">
+                          Review last run
+                        </span>
+                        <span className="composer-quick-desc">
+                          Pacing splits &amp; HR efficiency
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="coach-menu-divider" role="separator" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="composer-quick-item"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        setMemoryUpdatedBadge(null);
+                        setMemoryOpen(true);
+                      }}
+                    >
+                      <span className="composer-quick-icon" aria-hidden="true">
+                        <BookOpen size={15} strokeWidth={1.85} />
+                      </span>
+                      <span className="composer-quick-copy">
+                        <span className="composer-quick-title">Coach memory</span>
+                        <span className="composer-quick-desc">
+                          Goals, paces &amp; running digest
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
-                className={`composer-plus-btn ${quickMenuOpen ? "open" : ""}`}
+                className={`composer-web-toggle ${webSearch ? "active" : ""}`}
                 disabled={!hasKey || streaming}
-                aria-label="Quick coach actions"
-                aria-haspopup="menu"
-                aria-expanded={quickMenuOpen}
-                title="Quick actions"
-                onClick={() => setQuickMenuOpen((prev) => !prev)}
+                aria-pressed={webSearch}
+                aria-label={webSearch ? "Disable web search" : "Enable web search"}
+                title={
+                  webSearch
+                    ? "Web search on ($0.01/search when used)"
+                    : "Enable web search"
+                }
+                onClick={() => {
+                  setWebSearch((prev) => {
+                    const next = !prev;
+                    saveWebSearch(next);
+                    return next;
+                  });
+                }}
               >
-                <Plus size={18} strokeWidth={2} />
+                <Globe size={14} strokeWidth={1.85} />
+                <span>Web</span>
               </button>
-
-              {quickMenuOpen && (
-                <div
-                  className="composer-quick-menu"
-                  role="menu"
-                  aria-label="Quick coach actions"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="composer-quick-item"
-                    onClick={() =>
-                      insertPromptDraft("Build a watch workout for ")
-                    }
-                  >
-                    <span className="composer-quick-icon" aria-hidden="true">
-                      <Timer size={15} strokeWidth={1.85} />
-                    </span>
-                    <span className="composer-quick-copy">
-                      <span className="composer-quick-title">Draft workout</span>
-                      <span className="composer-quick-desc">
-                        Structured intervals ready for Garmin
-                      </span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="composer-quick-item"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      sendPrompt(
-                        "How is my recovery looking today based on sleep and HRV?"
-                      );
-                    }}
-                  >
-                    <span className="composer-quick-icon" aria-hidden="true">
-                      <HeartPulse size={15} strokeWidth={1.85} />
-                    </span>
-                    <span className="composer-quick-copy">
-                      <span className="composer-quick-title">
-                        Recovery check
-                      </span>
-                      <span className="composer-quick-desc">
-                        Sleep, HRV &amp; readiness guidance
-                      </span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="composer-quick-item"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      sendPrompt(
-                        "Review my most recent run, pacing splits, and heart rate drift."
-                      );
-                    }}
-                  >
-                    <span className="composer-quick-icon" aria-hidden="true">
-                      <Activity size={15} strokeWidth={1.85} />
-                    </span>
-                    <span className="composer-quick-copy">
-                      <span className="composer-quick-title">
-                        Review last run
-                      </span>
-                      <span className="composer-quick-desc">
-                        Pacing splits &amp; HR efficiency
-                      </span>
-                    </span>
-                  </button>
-
-                  <div className="coach-menu-divider" role="separator" />
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="composer-quick-item"
-                    onClick={() => {
-                      setQuickMenuOpen(false);
-                      setMemoryUpdatedBadge(null);
-                      setMemoryOpen(true);
-                    }}
-                  >
-                    <span className="composer-quick-icon" aria-hidden="true">
-                      <BookOpen size={15} strokeWidth={1.85} />
-                    </span>
-                    <span className="composer-quick-copy">
-                      <span className="composer-quick-title">Coach memory</span>
-                      <span className="composer-quick-desc">
-                        Goals, paces &amp; running digest
-                      </span>
-                    </span>
-                  </button>
-                </div>
-              )}
             </div>
 
             <div className="composer-toolbar-right">

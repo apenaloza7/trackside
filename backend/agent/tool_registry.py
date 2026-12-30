@@ -31,6 +31,9 @@ CORE_TOOL_PATTERNS = (
 
 SEARCH_TOOL_NAME = "search_garmin_tools"
 UPDATE_MEMORY_TOOL_NAME = "update_coach_memory"
+WEB_SEARCH_TOOL_NAME = "web_search"
+WEB_SEARCH_TOOL_TYPE = "web_search_20250305"
+DEFAULT_MAX_WEB_SEARCHES = 3
 
 UPDATE_MEMORY_TOOL_SPEC: dict[str, Any] = {
     "name": UPDATE_MEMORY_TOOL_NAME,
@@ -148,7 +151,14 @@ class ToolRegistry:
         clamped = max(1, min(limit, 12))
         return [spec for _, spec in scored[:clamped]]
 
-    def build_anthropic_tools(self, unlocked_names: set[str]) -> list[dict[str, Any]]:
+    def build_anthropic_tools(
+        self,
+        unlocked_names: set[str],
+        *,
+        web_search: bool = False,
+        timezone: str | None = None,
+        max_web_searches: int = DEFAULT_MAX_WEB_SEARCHES,
+    ) -> list[dict[str, Any]]:
         ordered_names: list[str] = []
         seen: set[str] = set()
         for name in [*self.core_names, *sorted(unlocked_names)]:
@@ -171,6 +181,19 @@ class ToolRegistry:
             tools.append(dict(SEARCH_TOOL_SPEC))
 
         tools.append(dict(UPDATE_MEMORY_TOOL_SPEC))
+
+        if web_search:
+            web_tool: dict[str, Any] = {
+                "type": WEB_SEARCH_TOOL_TYPE,
+                "name": WEB_SEARCH_TOOL_NAME,
+                "max_uses": max(1, min(int(max_web_searches), 5)),
+            }
+            if timezone and timezone.strip():
+                web_tool["user_location"] = {
+                    "type": "approximate",
+                    "timezone": timezone.strip(),
+                }
+            tools.append(web_tool)
 
         # Apply Anthropic prompt caching breakpoint on the final tool definition
         if tools:

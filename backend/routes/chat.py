@@ -17,6 +17,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     mode: ModelMode = "auto"
     session_id: str = "default"
+    web_search: bool = False
 
 
 class CreateThreadRequest(BaseModel):
@@ -138,6 +139,7 @@ async def post_chat(body: ChatRequest, request: Request) -> StreamingResponse:
             message=body.message,
             mode=body.mode,
             session_id=body.session_id,
+            web_search=body.web_search,
             settings=settings,
             db=db,
             mcp=mcp,
