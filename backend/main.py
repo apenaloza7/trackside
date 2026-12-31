@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
         await db.close()
 
 
-app = FastAPI(title="garminDash", lifespan=lifespan)
+app = FastAPI(title="Trackside", lifespan=lifespan)
 
 app.include_router(dashboard.router)
 app.include_router(chat.router)
@@ -83,6 +83,6 @@ async def serve_spa(full_path: str):
         return FileResponse(index_file)
 
     return {
-        "app": "garminDash",
+        "app": "Trackside",
         "message": "Frontend static bundle not built yet. Run `cd frontend && npm run build`.",
     }

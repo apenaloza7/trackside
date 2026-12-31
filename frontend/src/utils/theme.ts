@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type Theme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "garmindash.theme";
+export const THEME_STORAGE_KEY = "trackside.theme";
 
 const THEME_META_COLOR: Record<Theme, string> = {
   light: "#F4F6F8",

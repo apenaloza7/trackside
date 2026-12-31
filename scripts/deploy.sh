@@ -3,14 +3,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-echo "[garminDash] Pulling latest changes..."
+echo "[Trackside] Pulling latest changes..."
 git pull --ff-only
 
-echo "[garminDash] Updating Python dependencies..."
+echo "[Trackside] Updating Python dependencies..."
 .venv/bin/pip install -r requirements.txt
 
-echo "[garminDash] Reloading PM2 processes..."
+echo "[Trackside] Reloading PM2 processes..."
 pm2 startOrReload ecosystem.config.js --update-env
 pm2 save
 
-echo "[garminDash] Deploy complete."
+echo "[Trackside] Deploy complete."

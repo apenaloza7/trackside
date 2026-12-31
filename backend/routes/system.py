@@ -168,7 +168,7 @@ async def _collect_pm2_status(now_utc: datetime) -> dict[str, Any]:
     # Order web process first, then sync worker, then alphabetical
     def _sort_key(p: dict[str, Any]) -> tuple[int, str]:
         low = p["name"].lower()
-        if "web" in low or low == "garmindash":
+        if "web" in low or low == "trackside":
             return (0, low)
         if "sync" in low:
             return (1, low)
@@ -387,7 +387,7 @@ async def get_system_status(request: Request) -> dict[str, Any]:
     latest_sync = recent_syncs[0] if recent_syncs else None
 
     pm2_web_unhealthy = any(
-        ("web" in p["name"].lower() or p["name"].lower() == "garmindash")
+        ("web" in p["name"].lower() or p["name"].lower() == "trackside")
         and p["status"] not in ("online", "launching")
         for p in pm2_info["processes"]
     )

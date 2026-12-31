@@ -1,4 +1,4 @@
-# Trackside (`garminDash`)
+# Trackside
 
 Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach built around [**`Taxuspt/garmin_mcp`**](https://github.com/taxuspt/garmin_mcp) — designed to run privately on a Raspberry Pi, Linux box, NAS, or Mac and be accessed from your iPhone as a Home Screen PWA behind Tailscale.
 
@@ -50,8 +50,8 @@ Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach buil
 Works on both `arm64` (Raspberry Pi 5 / Apple Silicon) and `amd64` with built-in scheduled syncs (2:00 PM & 10:00 PM in your `TZ`):
 
 ```bash
-git clone https://github.com/apenaloza7/garminDash.git garminDash
-cd garminDash
+git clone https://github.com/apenaloza7/garminDash.git trackside
+cd trackside
 
 # 1. Create your environment file
 cp .env.example .env
@@ -82,8 +82,8 @@ git pull --ff-only && docker compose up -d --build
 ### Option 2: Bare-Metal Raspberry Pi / Linux with PM2 (Zero Node Runtime for Frontend)
 
 ```bash
-git clone https://github.com/apenaloza7/garminDash.git ~/garminDash
-cd ~/garminDash
+git clone https://github.com/apenaloza7/garminDash.git ~/trackside
+cd ~/trackside
 
 # 1. Python 3.12 venv + backend deps (pre-built frontend is already in backend/static/)
 python3 -m venv .venv
@@ -108,7 +108,7 @@ tailscale serve --bg http://127.0.0.1:8081
 
 To update on the Pi later:
 ```bash
-cd ~/garminDash && ./scripts/deploy.sh
+cd ~/trackside && ./scripts/deploy.sh
 ```
 
 ---

@@ -57,9 +57,9 @@ interface CoachProps {
   systemHealth: HealthLevel | "muted";
 }
 
-const ACTIVE_THREAD_STORAGE_KEY = "garmindash.active_thread_id";
-const ACTIVE_THREAD_TITLE_STORAGE_KEY = "garmindash.active_thread_title";
-const WEB_SEARCH_STORAGE_KEY = "garmindash.web_search_enabled";
+const ACTIVE_THREAD_STORAGE_KEY = "trackside.active_thread_id";
+const ACTIVE_THREAD_TITLE_STORAGE_KEY = "trackside.active_thread_title";
+const WEB_SEARCH_STORAGE_KEY = "trackside.web_search_enabled";
 
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children, ...props }) => (

@@ -552,8 +552,8 @@ async function main() {
 
         await page.goto(APP_URL, { waitUntil: "networkidle" });
         await page.evaluate(() => {
-          window.localStorage.setItem("garmindash.active_thread_id", "thread-marathon");
-          window.localStorage.setItem("garmindash.active_thread_title", "Marathon Block");
+          window.localStorage.setItem("trackside.active_thread_id", "thread-marathon");
+          window.localStorage.setItem("trackside.active_thread_title", "Marathon Block");
         });
         await installRecorder(page);
 
@@ -661,7 +661,7 @@ async function main() {
 
         await page.goto(APP_URL, { waitUntil: "networkidle" });
         await page.evaluate(() => {
-          window.localStorage.setItem("garmindash.active_thread_id", "deleted-thread-xyz");
+          window.localStorage.setItem("trackside.active_thread_id", "deleted-thread-xyz");
         });
         await installRecorder(page);
 
