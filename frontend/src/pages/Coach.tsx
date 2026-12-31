@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
   ArchiveRestore,
@@ -32,6 +32,7 @@ import {
   fetchChatThreads,
   streamChat,
   updateChatThread,
+  type ChatHistoryResponse,
   type ChatMessage,
   type ChatThread,
   type HealthLevel,
@@ -48,6 +49,7 @@ import { formatCostUsd, shortModelLabel } from "../utils/format";
 import type { Theme } from "../utils/theme";
 
 interface CoachProps {
+  isActive?: boolean;
   onWorkoutChanged: () => void;
   theme: Theme;
   onToggleTheme: () => void;
@@ -56,6 +58,7 @@ interface CoachProps {
 }
 
 const ACTIVE_THREAD_STORAGE_KEY = "garmindash.active_thread_id";
+const ACTIVE_THREAD_TITLE_STORAGE_KEY = "garmindash.active_thread_title";
 const WEB_SEARCH_STORAGE_KEY = "garmindash.web_search_enabled";
 
 const MARKDOWN_COMPONENTS: Components = {
@@ -92,6 +95,22 @@ function readSavedThreadId(): string | null {
 function saveThreadId(threadId: string) {
   try {
     window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, threadId);
+  } catch {
+    // ignore storage errors in private mode
+  }
+}
+
+function readSavedThreadTitle(): string | null {
+  try {
+    return window.localStorage.getItem(ACTIVE_THREAD_TITLE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveThreadTitle(title: string) {
+  try {
+    window.localStorage.setItem(ACTIVE_THREAD_TITLE_STORAGE_KEY, title);
   } catch {
     // ignore storage errors in private mode
   }
@@ -161,6 +180,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export function Coach({
+  isActive = true,
   onWorkoutChanged,
   theme,
   onToggleTheme,
@@ -171,7 +191,13 @@ export function Coach({
   const [webSearch, setWebSearch] = useState<boolean>(() => readSavedWebSearch());
   const [hasKey, setHasKey] = useState(true);
   const [threads, setThreads] = useState<ChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string>(
+    () => readSavedThreadId() || "default"
+  );
+  const [fallbackThreadTitle, setFallbackThreadTitle] = useState<string>(
+    () => readSavedThreadTitle() || "Daily Check-ins"
+  );
+  const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerFocusCreate, setDrawerFocusCreate] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -200,6 +226,15 @@ export function Coach({
   const quickMenuRef = useRef<HTMLDivElement>(null);
   const overflowRef = useRef<HTMLDivElement>(null);
   const historyReqRef = useRef(0);
+  const historyCacheRef = useRef<Map<string, ChatHistoryResponse>>(new Map());
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const wasActiveRef = useRef(isActive);
+  const prevActiveForRevalidateRef = useRef(isActive);
+  const savedScrollYRef = useRef(0);
+  const wasNearBottomRef = useRef(true);
   const jumpToBottomRef = useRef(false);
   const forceSmoothScrollRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -209,12 +244,65 @@ export function Coach({
   const streamToolsRef = useRef<ToolCallTrace[]>([]);
   const streamWorkoutIdsRef = useRef<string[]>([]);
 
-  const selectThread = useCallback((threadId: string) => {
-    setActiveThreadId(threadId);
-    setConfirmClear(false);
-    setOverflowOpen(false);
-    saveThreadId(threadId);
-  }, []);
+  const applyHistoryResponse = useCallback(
+    (
+      threadId: string,
+      res: ChatHistoryResponse,
+      options: { scrollOnLoad: boolean }
+    ) => {
+      historyCacheRef.current.set(threadId, res);
+      setHasKey(res.has_anthropic_key);
+      if (res.thread?.title) {
+        setFallbackThreadTitle(res.thread.title);
+        saveThreadTitle(res.thread.title);
+      }
+      if (options.scrollOnLoad) {
+        if (res.messages.length === 0) {
+          jumpToBottomRef.current = false;
+          savedScrollYRef.current = 0;
+          wasNearBottomRef.current = true;
+          setMessages([]);
+          if (isActiveRef.current) {
+            window.scrollTo(0, 0);
+          }
+        } else {
+          jumpToBottomRef.current = true;
+          setMessages(res.messages);
+        }
+      } else {
+        setMessages((prev) => {
+          const prevLast = prev[prev.length - 1];
+          const nextLast = res.messages[res.messages.length - 1];
+          if (
+            prev.length === res.messages.length &&
+            prevLast?.id === nextLast?.id &&
+            prevLast?.content === nextLast?.content
+          ) {
+            return prev;
+          }
+          return res.messages;
+        });
+      }
+      setSessionCost(res.session_cost_usd ?? 0);
+      setWorkouts(res.workouts);
+      setLoadedThreadId(threadId);
+    },
+    []
+  );
+
+  const selectThread = useCallback(
+    (threadId: string, knownTitle?: string) => {
+      setActiveThreadId(threadId);
+      setConfirmClear(false);
+      setOverflowOpen(false);
+      saveThreadId(threadId);
+      if (knownTitle) {
+        setFallbackThreadTitle(knownTitle);
+        saveThreadTitle(knownTitle);
+      }
+    },
+    []
+  );
 
   const refreshThreads = useCallback(async (): Promise<ChatThread[]> => {
     const res = await fetchChatThreads(true);
@@ -228,16 +316,20 @@ export function Coach({
       .then((res) => {
         if (cancelled) return;
         setThreads(res.threads);
-        const saved = readSavedThreadId();
-        const savedMatch = saved ? res.threads.find((t) => t.id === saved) : undefined;
+        const currentId = activeThreadIdRef.current;
+        const currentMatch = res.threads.find((t) => t.id === currentId);
+        if (currentMatch) {
+          setFallbackThreadTitle(currentMatch.title);
+          saveThreadTitle(currentMatch.title);
+          return;
+        }
         const firstActive = res.threads.find((t) => !t.archived) ?? res.threads[0];
-        const chosen = savedMatch?.id ?? firstActive?.id ?? "default";
-        selectThread(chosen);
+        const chosen = firstActive?.id ?? "default";
+        selectThread(chosen, firstActive?.title);
       })
       .catch((err) => {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : "Could not load threads.");
-        selectThread(readSavedThreadId() || "default");
       });
     return () => {
       cancelled = true;
@@ -250,26 +342,109 @@ export function Coach({
     setError(null);
     setConfirmClear(false);
 
+    const cached = historyCacheRef.current.get(activeThreadId);
+    if (cached) {
+      applyHistoryResponse(activeThreadId, cached, { scrollOnLoad: true });
+    } else {
+      setMessages([]);
+      setSessionCost(0);
+      setWorkouts({});
+    }
+
     fetchChatHistory(activeThreadId)
       .then((res) => {
         if (historyReqRef.current !== reqId) return;
-        setHasKey(res.has_anthropic_key);
-        if (res.messages.length === 0) {
-          jumpToBottomRef.current = false;
-          setMessages([]);
-          window.scrollTo(0, 0);
-        } else {
-          jumpToBottomRef.current = true;
-          setMessages(res.messages);
+        // If a saved non-default thread no longer exists on the server, wait for
+        // the threads list fetch to redirect to a valid thread instead of flashing empty.
+        if (res.thread === null && activeThreadId !== "default") {
+          return;
         }
-        setSessionCost(res.session_cost_usd ?? 0);
-        setWorkouts(res.workouts);
+        applyHistoryResponse(activeThreadId, res, { scrollOnLoad: !cached });
       })
       .catch((err) => {
         if (historyReqRef.current !== reqId) return;
         setError(err instanceof Error ? err.message : "Could not load chat.");
       });
-  }, [activeThreadId]);
+  }, [activeThreadId, applyHistoryResponse]);
+
+  // Dismiss transient menus when switching away from Coach
+  useEffect(() => {
+    if (!isActive) {
+      setOverflowOpen(false);
+      setConfirmClear(false);
+      setQuickMenuOpen(false);
+    }
+  }, [isActive]);
+
+  // Restore Coach scroll position before paint when returning from another tab
+  useLayoutEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+
+    if (!isActive || wasActive) return;
+
+    if (messages.length === 0 && !streaming) {
+      window.scrollTo(0, 0);
+      savedScrollYRef.current = 0;
+      wasNearBottomRef.current = true;
+      return;
+    }
+
+    if (wasNearBottomRef.current || forceSmoothScrollRef.current || jumpToBottomRef.current) {
+      jumpToBottomRef.current = false;
+      forceSmoothScrollRef.current = false;
+      endRef.current?.scrollIntoView({ behavior: "auto" });
+      savedScrollYRef.current = window.scrollY;
+      wasNearBottomRef.current = true;
+    } else {
+      window.scrollTo(0, savedScrollYRef.current);
+    }
+  }, [isActive, messages.length, streaming]);
+
+  // Silently revalidate threads & inline workout statuses when returning to Coach from another tab
+  useEffect(() => {
+    const wasActive = prevActiveForRevalidateRef.current;
+    prevActiveForRevalidateRef.current = isActive;
+
+    if (!isActive || wasActive || streaming || loadedThreadId !== activeThreadId) {
+      return;
+    }
+    let cancelled = false;
+    const targetId = activeThreadId;
+
+    void fetchChatHistory(targetId)
+      .then((res) => {
+        if (cancelled || activeThreadIdRef.current !== targetId) return;
+        if (res.thread === null && targetId !== "default") return;
+        setHasKey(res.has_anthropic_key);
+        setWorkouts(res.workouts);
+        if (typeof res.session_cost_usd === "number") {
+          setSessionCost(res.session_cost_usd);
+        }
+        // Only adopt server messages if strictly ahead (e.g. another device),
+        // so we never clobber a locally-preserved partial reply after Stop.
+        setMessages((prev) =>
+          res.messages.length > prev.length ? res.messages : prev
+        );
+        historyCacheRef.current.set(targetId, res);
+      })
+      .catch(() => {
+        // ignore silent background refresh failures
+      });
+
+    void fetchChatThreads(true)
+      .then((res) => {
+        if (cancelled) return;
+        setThreads(res.threads);
+      })
+      .catch(() => {
+        // ignore silent background refresh failures
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isActive, streaming, activeThreadId, loadedThreadId, applyHistoryResponse]);
 
   // Auto-grow full-width composer textarea cleanly up to 144px (~6 lines)
   useEffect(() => {
@@ -317,15 +492,27 @@ export function Coach({
     };
   }, [quickMenuOpen]);
 
-  // Smart scroll management (never scrolls empty state under header)
-  useEffect(() => {
-    if (messages.length === 0 && !streaming) return;
+  // Position initial/switched thread at the latest message BEFORE paint (no scrollY=0 flash)
+  useLayoutEffect(() => {
+    if (!isActive) return;
+    if (messages.length === 0 && !streaming) {
+      jumpToBottomRef.current = false;
+      return;
+    }
 
     if (jumpToBottomRef.current) {
       jumpToBottomRef.current = false;
       endRef.current?.scrollIntoView({ behavior: "auto" });
-      return;
+      savedScrollYRef.current = window.scrollY;
+      wasNearBottomRef.current = true;
     }
+  }, [isActive, messages, streaming]);
+
+  // Smooth scroll management for newly sent messages and live streaming
+  useEffect(() => {
+    if (!isActive) return;
+    if (messages.length === 0 && !streaming) return;
+    if (jumpToBottomRef.current) return;
 
     if (forceSmoothScrollRef.current) {
       forceSmoothScrollRef.current = false;
@@ -338,17 +525,26 @@ export function Coach({
     if (distanceFromBottom < 260) {
       endRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, streamText, streamTools, runningTool, streaming]);
+  }, [isActive, messages, streamText, streamTools, runningTool, streaming]);
 
-  // Track scroll position for floating scroll-to-bottom button
+  // Track scroll position for floating scroll-to-bottom button & tab-switch restore
   useEffect(() => {
+    if (!isActive) {
+      setShowScrollBottom(false);
+      return;
+    }
+
     function updateScrollButton() {
       if (messages.length === 0 && !streaming) {
         setShowScrollBottom(false);
+        savedScrollYRef.current = 0;
+        wasNearBottomRef.current = true;
         return;
       }
       const doc = document.documentElement;
       const distanceFromBottom = doc.scrollHeight - (window.scrollY + window.innerHeight);
+      savedScrollYRef.current = window.scrollY;
+      wasNearBottomRef.current = distanceFromBottom < 120;
       setShowScrollBottom(distanceFromBottom > 160);
     }
 
@@ -359,7 +555,7 @@ export function Coach({
       window.removeEventListener("scroll", updateScrollButton);
       window.removeEventListener("resize", updateScrollButton);
     };
-  }, [messages.length, streaming, streamText]);
+  }, [isActive, messages.length, streaming, streamText]);
 
   // Close overflow menu on outside click or Escape
   useEffect(() => {
@@ -443,7 +639,9 @@ export function Coach({
     const controller = new AbortController();
     abortRef.current = controller;
 
+    wasNearBottomRef.current = true;
     forceSmoothScrollRef.current = true;
+    historyCacheRef.current.delete(targetSessionId);
 
     const optimisticUser: ChatMessage = {
       id: Date.now(),
@@ -507,6 +705,7 @@ export function Coach({
             setStreamTools([]);
             setStreamWorkoutIds([]);
             setRunningTool(null);
+            historyCacheRef.current.delete(targetSessionId);
             void refreshThreads();
           } else if (event.type === "error") {
             setError(event.message);
@@ -552,35 +751,58 @@ export function Coach({
 
   async function handleClearThread(threadId: string) {
     await clearChatHistory(threadId);
-    if (threadId === (activeThreadId ?? "default")) {
+    historyCacheRef.current.delete(threadId);
+    if (threadId === activeThreadId) {
       setMessages([]);
       setSessionCost(0);
+      setLoadedThreadId(threadId);
       setConfirmClear(false);
       setOverflowOpen(false);
       setError(null);
+      savedScrollYRef.current = 0;
+      wasNearBottomRef.current = true;
       window.scrollTo(0, 0);
     }
     void refreshThreads();
   }
 
   async function handleClear() {
-    await handleClearThread(activeThreadId ?? "default");
+    await handleClearThread(activeThreadId);
   }
 
   async function handleCreateThread(title: string) {
     const { thread } = await createChatThread(title);
     await refreshThreads();
-    selectThread(thread.id);
+    historyCacheRef.current.set(thread.id, {
+      session_id: thread.id,
+      thread,
+      has_anthropic_key: hasKey,
+      session_cost_usd: 0,
+      messages: [],
+      workouts: {},
+    });
+    selectThread(thread.id, thread.title);
     setMessages([]);
     setSessionCost(0);
     setWorkouts({});
+    setLoadedThreadId(thread.id);
     setDrawerOpen(false);
+    savedScrollYRef.current = 0;
+    wasNearBottomRef.current = true;
     window.scrollTo(0, 0);
   }
 
   async function handleRenameThread(threadId: string, title: string) {
     const { thread } = await updateChatThread(threadId, { title });
     setThreads((prev) => prev.map((t) => (t.id === threadId ? thread : t)));
+    const cached = historyCacheRef.current.get(threadId);
+    if (cached) {
+      historyCacheRef.current.set(threadId, { ...cached, thread });
+    }
+    if (threadId === activeThreadId) {
+      setFallbackThreadTitle(thread.title);
+      saveThreadTitle(thread.title);
+    }
   }
 
   async function handleArchiveToggle(threadId: string, archived: boolean) {
@@ -588,20 +810,22 @@ export function Coach({
     const updatedList = await refreshThreads();
     if (archived && threadId === activeThreadId) {
       const nextActive = updatedList.find((t) => !t.archived) ?? updatedList[0];
-      if (nextActive) selectThread(nextActive.id);
+      if (nextActive) selectThread(nextActive.id, nextActive.title);
     }
   }
 
   async function handleDeleteThread(threadId: string) {
     await deleteChatThread(threadId);
+    historyCacheRef.current.delete(threadId);
     const updatedList = await refreshThreads();
     if (threadId === activeThreadId) {
       const nextActive = updatedList.find((t) => !t.archived) ?? updatedList[0];
-      if (nextActive) selectThread(nextActive.id);
+      if (nextActive) selectThread(nextActive.id, nextActive.title);
     }
   }
 
   function handleWorkoutUpdate(updated: WorkoutItem) {
+    historyCacheRef.current.delete(activeThreadId);
     setWorkouts((prev) => ({ ...prev, [updated.id]: updated }));
     onWorkoutChanged();
   }
@@ -626,6 +850,8 @@ export function Coach({
     }, 1800);
   }
 
+  const isHistoryReady = loadedThreadId === activeThreadId;
+  const displayThreadTitle = activeThread?.title ?? fallbackThreadTitle;
   const hasOverflowTopSection = sessionCost > 0 || messages.length > 0;
 
   return (
@@ -645,7 +871,7 @@ export function Coach({
               className="thread-trigger-icon"
             />
             <span className="thread-trigger-title">
-              {activeThread?.title ?? "Daily Check-ins"}
+              {displayThreadTitle}
             </span>
             {activeThread?.archived && <span className="pill">Archived</span>}
             <ChevronDown
@@ -833,7 +1059,7 @@ export function Coach({
 
         {error && <div className="notice-banner danger">{error}</div>}
 
-        {messages.length === 0 && !streaming && (
+        {isHistoryReady && messages.length === 0 && !streaming && (
           <section className="coach-empty" aria-label="Coach welcome">
             <div className="coach-empty-badge" aria-hidden="true">
               <Sparkles size={20} strokeWidth={1.85} />
@@ -1236,12 +1462,15 @@ export function Coach({
       <ThreadDrawer
         open={drawerOpen}
         threads={threads}
-        activeThreadId={activeThreadId ?? "default"}
+        activeThreadId={activeThreadId}
         activeMessageCount={messages.length}
         busy={streaming}
         focusCreate={drawerFocusCreate}
         onClose={() => setDrawerOpen(false)}
-        onSelect={selectThread}
+        onSelect={(threadId) => {
+          const match = threads.find((t) => t.id === threadId);
+          selectThread(threadId, match?.title);
+        }}
         onCreate={handleCreateThread}
         onRename={handleRenameThread}
         onArchiveToggle={handleArchiveToggle}

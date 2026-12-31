@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Activity, Dumbbell, MessageSquare, Moon, Sun } from "lucide-react";
 import {
   fetchDashboard,
@@ -24,12 +24,36 @@ interface SyncBanner {
 export function App() {
   const { theme, toggleTheme } = useTheme();
   const [tab, setTab] = useState<Tab>("today");
+  const [coachMounted, setCoachMounted] = useState(false);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncBanner, setSyncBanner] = useState<SyncBanner | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [systemHealth, setSystemHealth] = useState<HealthLevel | null>(null);
+  const tabScrollRef = useRef<Record<Tab, number>>({
+    today: 0,
+    coach: 0,
+    workouts: 0,
+  });
+
+  const switchTab = useCallback(
+    (next: Tab) => {
+      if (next === tab) return;
+      tabScrollRef.current[tab] = window.scrollY;
+      if (next === "coach") {
+        setCoachMounted(true);
+      }
+      setTab(next);
+    },
+    [tab]
+  );
+
+  useLayoutEffect(() => {
+    if (tab !== "coach") {
+      window.scrollTo(0, tabScrollRef.current[tab] ?? 0);
+    }
+  }, [tab]);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -142,18 +166,21 @@ export function App() {
             onSync={handleSync}
           />
         )}
-        {tab === "coach" && (
-          <Coach
-            onWorkoutChanged={loadDashboard}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            onOpenStatus={() => setStatusOpen(true)}
-            systemHealth={derivedHealth}
-          />
+        {coachMounted && (
+          <div className="coach-tab-pane" hidden={tab !== "coach"}>
+            <Coach
+              isActive={tab === "coach"}
+              onWorkoutChanged={loadDashboard}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              onOpenStatus={() => setStatusOpen(true)}
+              systemHealth={derivedHealth}
+            />
+          </div>
         )}
         {tab === "workouts" && (
           <Workouts
-            onGoToCoach={() => setTab("coach")}
+            onGoToCoach={() => switchTab("coach")}
             onWorkoutChanged={loadDashboard}
           />
         )}
@@ -164,7 +191,7 @@ export function App() {
           type="button"
           className={`nav-item ${tab === "today" ? "active" : ""}`}
           aria-current={tab === "today" ? "page" : undefined}
-          onClick={() => setTab("today")}
+          onClick={() => switchTab("today")}
         >
           <Activity size={18} strokeWidth={1.75} />
           <span>Today</span>
@@ -174,7 +201,7 @@ export function App() {
           type="button"
           className={`nav-item ${tab === "coach" ? "active" : ""}`}
           aria-current={tab === "coach" ? "page" : undefined}
-          onClick={() => setTab("coach")}
+          onClick={() => switchTab("coach")}
         >
           <MessageSquare size={18} strokeWidth={1.75} />
           <span>Coach</span>
@@ -184,7 +211,7 @@ export function App() {
           type="button"
           className={`nav-item ${tab === "workouts" ? "active" : ""}`}
           aria-current={tab === "workouts" ? "page" : undefined}
-          onClick={() => setTab("workouts")}
+          onClick={() => switchTab("workouts")}
         >
           <Dumbbell size={18} strokeWidth={1.75} />
           <span>Workouts</span>

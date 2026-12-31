@@ -229,6 +229,17 @@
   padding: 0;
 }
 
+.coach-tab-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.coach-tab-pane[hidden] {
+  display: none;
+}
+
 .chat-scroll {
   flex: 1;
   padding: var(--space-4) var(--space-4)
