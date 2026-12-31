@@ -771,7 +771,78 @@ async function main() {
       }
     });
 
-    console.log("\nAll 6 Playwright regression tests passed!");
+    // -----------------------------------------------------------------------
+    // 7. Workouts tab switching never flashes "Loading workouts"
+    // -----------------------------------------------------------------------
+    await runTest("Workouts tab: instant render from cache with zero 'Loading workouts' flash", async () => {
+      const { context, page } = await createMobilePage(browser);
+      try {
+        await page.goto(APP_URL, { waitUntil: "networkidle" });
+
+        // Slow down /api/workouts after initial prefetch to ensure repeat visits stay instant
+        await page.route("**/api/workouts", async (route) => {
+          await new Promise((r) => setTimeout(r, 180));
+          await route.continue();
+        });
+
+        await page.evaluate(() => {
+          window.__workoutTransitions = [];
+          window.__workoutRecording = false;
+          const record = (source) => {
+            if (!window.__workoutRecording) return;
+            const emptyHeading =
+              document.querySelector(".empty-state h3")?.textContent?.trim() ?? null;
+            const cardCount = document.querySelectorAll(".workout-card").length;
+            window.__workoutTransitions.push({ source, emptyHeading, cardCount });
+          };
+          const mo = new MutationObserver(() => record("mutation"));
+          mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+          const tick = () => {
+            record("raf");
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          window.__startWorkoutRecord = () => {
+            window.__workoutTransitions = [];
+            window.__workoutRecording = true;
+          };
+          window.__stopWorkoutRecord = () => {
+            window.__workoutRecording = false;
+            return window.__workoutTransitions;
+          };
+        });
+
+        // Switch Today -> Workouts
+        await page.evaluate(() => window.__startWorkoutRecord());
+        await page.getByRole("button", { name: /Workouts/ }).click();
+        await page.waitForTimeout(300);
+        const firstVisit = await page.evaluate(() => window.__stopWorkoutRecord());
+        const loadingFlashes1 = firstVisit.filter((t) => t.emptyHeading === "Loading workouts");
+        assert.equal(
+          loadingFlashes1.length,
+          0,
+          `Flashed 'Loading workouts' on Today -> Workouts: ${JSON.stringify(loadingFlashes1)}`
+        );
+
+        // Switch Workouts -> Coach -> Workouts
+        await page.getByRole("button", { name: "Coach" }).click();
+        await page.waitForTimeout(120);
+        await page.evaluate(() => window.__startWorkoutRecord());
+        await page.getByRole("button", { name: /Workouts/ }).click();
+        await page.waitForTimeout(300);
+        const fromCoach = await page.evaluate(() => window.__stopWorkoutRecord());
+        const loadingFlashes2 = fromCoach.filter((t) => t.emptyHeading === "Loading workouts");
+        assert.equal(
+          loadingFlashes2.length,
+          0,
+          `Flashed 'Loading workouts' on Coach -> Workouts: ${JSON.stringify(loadingFlashes2)}`
+        );
+      } finally {
+        await context.close();
+      }
+    });
+
+    console.log("\nAll 7 Playwright regression tests passed!");
   } finally {
     await browser.close();
   }

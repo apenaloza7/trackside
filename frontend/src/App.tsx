@@ -10,7 +10,7 @@ import { SyncButton } from "./components/SyncButton";
 import { SystemStatusSheet } from "./components/SystemStatusSheet";
 import { Coach } from "./pages/Coach";
 import { Dashboard } from "./pages/Dashboard";
-import { Workouts } from "./pages/Workouts";
+import { Workouts, prefetchWorkouts } from "./pages/Workouts";
 import { formatRelativeTime } from "./utils/format";
 import { useTheme } from "./utils/theme";
 
@@ -56,6 +56,9 @@ export function App() {
   }, [tab]);
 
   const loadDashboard = useCallback(async () => {
+    void prefetchWorkouts().catch(() => {
+      // ignore prefetch errors; Workouts tab will retry on mount
+    });
     try {
       const data = await fetchDashboard();
       setDashboard(data);

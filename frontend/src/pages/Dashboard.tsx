@@ -244,6 +244,26 @@ function ReadinessHero({
 }
 
 function HybridLoadChart({ days }: { days: DailyVolume[] }) {
+  if (days.length === 0) {
+    return (
+      <div className="trend-panel">
+        <div className="hybrid-legend">
+          <span className="legend-item">
+            <span className="legend-bar-swatch" />
+            Miles
+          </span>
+          <span className="legend-item">
+            <span className="legend-line-swatch" />
+            Readiness
+          </span>
+        </div>
+        <p className="trend-empty-copy">
+          Sync Garmin to chart 7-day mileage and readiness trends.
+        </p>
+      </div>
+    );
+  }
+
   const width = 360;
   const chartTop = 28;
   const chartBottom = 116;

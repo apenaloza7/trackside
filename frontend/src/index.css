@@ -918,6 +918,13 @@ textarea::placeholder {
   border: 2px solid var(--telemetry);
 }
 
+.trend-empty-copy {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--ink-tertiary);
+  text-align: center;
+}
+
 /* Activity Ledger */
 .activity-list {
   background: var(--bg-surface);
