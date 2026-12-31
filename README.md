@@ -50,7 +50,7 @@ Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach buil
 Works on both `arm64` (Raspberry Pi 5 / Apple Silicon) and `amd64` with built-in scheduled syncs (2:00 PM & 10:00 PM in your `TZ`):
 
 ```bash
-git clone https://github.com/apenaloza7/garminDash.git trackside
+git clone https://github.com/apenaloza7/trackside.git
 cd trackside
 
 # 1. Create your environment file
@@ -82,7 +82,7 @@ git pull --ff-only && docker compose up -d --build
 ### Option 2: Bare-Metal Raspberry Pi / Linux with PM2 (Zero Node Runtime for Frontend)
 
 ```bash
-git clone https://github.com/apenaloza7/garminDash.git ~/trackside
+git clone https://github.com/apenaloza7/trackside.git ~/trackside
 cd ~/trackside
 
 # 1. Python 3.12 venv + backend deps (pre-built frontend is already in backend/static/)
