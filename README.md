@@ -1,6 +1,8 @@
 # Trackside (`garminDash`)
 
-Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach designed to run privately on a Raspberry Pi, Linux box, NAS, or Mac — accessed cleanly from your iPhone as a Home Screen PWA behind Tailscale.
+Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach built around [**`Taxuspt/garmin_mcp`**](https://github.com/taxuspt/garmin_mcp) — designed to run privately on a Raspberry Pi, Linux box, NAS, or Mac and be accessed from your iPhone as a Home Screen PWA behind Tailscale.
+
+> **Why I built this:** I originally ran [`Taxuspt/garmin_mcp`](https://github.com/taxuspt/garmin_mcp) through **Claude Desktop** and loved having Claude analyze my Garmin runs and build workouts — but I wanted a lightweight mobile-first interface I could pull up on my phone **on the go, whenever** (after a run, on the couch, or at the track) without needing my laptop.
 
 <p align="center">
   <table>
@@ -35,7 +37,7 @@ Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach desi
 
 ## Architecture
 
-- **Backend:** FastAPI + SQLite (WAL) + `garmin_mcp` + Anthropic Claude API
+- **Backend:** FastAPI + SQLite (WAL) + [`Taxuspt/garmin_mcp`](https://github.com/taxuspt/garmin_mcp) + Anthropic Claude API
 - **Frontend:** Mobile-first React + Vite + TypeScript PWA pre-compiled into `backend/static/` (no Node.js runtime needed on the host)
 - **Networking:** Bound to `127.0.0.1:8081` by default — designed to sit behind `tailscale serve` HTTPS
 
@@ -169,7 +171,13 @@ Trackside launches fullscreen with its own Home Screen icon (`apple-touch-icon.p
 
 ---
 
+## Credits
+
+- Built around [**`Taxuspt/garmin_mcp`**](https://github.com/taxuspt/garmin_mcp) by **Alexandre Domingues** (MIT License) — the Garmin Connect MCP server that powers all telemetry sync, tool discovery, and workout uploads in this project.
+
+---
+
 ## Disclaimer & License
 
-- **Unofficial project:** This is an independent, unofficial personal project and is **not affiliated with, endorsed by, or sponsored by Garmin Ltd.** or its subsidiaries. Garmin Connect access relies on unofficial community tooling (`garmin_mcp`) — intended for personal, single-user self-hosting only.
+- **Unofficial project:** This is an independent, unofficial personal project and is **not affiliated with, endorsed by, or sponsored by Garmin Ltd.** or its subsidiaries. Garmin Connect access relies on unofficial community tooling ([`Taxuspt/garmin_mcp`](https://github.com/taxuspt/garmin_mcp)) — intended for personal, single-user self-hosting only.
 - **License:** Released under the [MIT License](LICENSE).
