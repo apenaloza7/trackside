@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PM2 scheduled sync entrypoint (runs daily at 2 PM and 10 PM America/New_York).
+"""PM2 scheduled sync entrypoint (runs daily at 2 PM and 10 PM in your configured TZ).
 
-Prefers triggering the already-running garmin-web process on 127.0.0.1:8081 so
+Prefers triggering the already-running garmin-web process at HOST:PORT so
 it reuses the warm MCP session with minimal RAM. Falls back to standalone sync
 if garmin-web is offline.
 """

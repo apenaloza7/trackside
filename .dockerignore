@@ -1,0 +1,11 @@
+.git/
+.gitignore
+.venv/
+.env
+data/
+frontend/
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+ecosystem.config.js
