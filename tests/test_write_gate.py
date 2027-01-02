@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -449,6 +450,132 @@ class WriteGateAndWorkoutRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(retry_flag)
         for key in ("calendar_date", "scheduled_date", "start_date", "date"):
             self.assertNotIn(key, pushed_payload)
+
+    async def test_clearing_scheduled_date_with_null_and_nested_payload(self) -> None:
+        mcp = _RecordingMCP()
+        app = _make_app(self.db, mcp)
+
+        draft = await self.db.create_workout_draft(
+            name="Tempo 6mi",
+            tool_name="upload_workout",
+            payload={
+                "workoutName": "Tempo 6mi",
+                "calendar_date": "2026-12-26",
+                "workout_data": {
+                    "workoutName": "Tempo 6mi",
+                    "calendar_date": "2026-12-26",
+                    "calendarDate": "2026-12-26",
+                    "scheduled_date": "2026-12-26",
+                    "start_date": "2026-12-26",
+                    "date": "2026-12-26",
+                    "steps": [{"duration": 1200}],
+                },
+            },
+            scheduled_date="2026-12-26",
+        )
+
+        with TestClient(app) as client:
+            # Editing name alone must preserve scheduled_date and payload date keys
+            keep_resp = client.patch(
+                f"/api/workouts/{draft['id']}",
+                json={"name": "Tempo 6mi Updated"},
+            )
+            self.assertEqual(keep_resp.status_code, 200)
+            self.assertEqual(keep_resp.json()["workout"]["scheduled_date"], "2026-12-26")
+            self.assertEqual(keep_resp.json()["workout"]["payload"]["calendar_date"], "2026-12-26")
+
+            # Explicitly sending scheduled_date: null clears DB column and nested/top-level keys
+            clear_resp = client.patch(
+                f"/api/workouts/{draft['id']}",
+                json={"scheduled_date": None},
+            )
+            self.assertEqual(clear_resp.status_code, 200)
+            wk = clear_resp.json()["workout"]
+            self.assertIsNone(wk["scheduled_date"])
+            for key in ("calendar_date", "calendarDate", "scheduled_date", "start_date", "date"):
+                self.assertNotIn(key, wk["payload"])
+                self.assertNotIn(key, wk["payload"]["workout_data"])
+            self.assertEqual(wk["payload"]["workout_data"]["steps"], [{"duration": 1200}])
+
+            approve_resp = client.post(f"/api/workouts/{draft['id']}/approve")
+            self.assertEqual(approve_resp.status_code, 200)
+
+        self.assertEqual(len(mcp.calls), 1)
+        self.assertEqual(mcp.calls[0][0], "upload_workout")
+        for key in ("calendar_date", "calendarDate", "scheduled_date", "start_date", "date"):
+            self.assertNotIn(key, mcp.calls[0][1])
+            self.assertNotIn(key, mcp.calls[0][1]["workout_data"])
+
+    async def test_recover_stale_approved_workouts_startup_and_timeout(self) -> None:
+        fresh_approved = await self.db.create_workout_draft(
+            name="Fresh Approved", tool_name="upload_workout", payload={"workoutName": "Fresh"}
+        )
+        stale_approved = await self.db.create_workout_draft(
+            name="Stale Approved", tool_name="upload_workout", payload={"workoutName": "Stale"}
+        )
+        pushed = await self.db.create_workout_draft(
+            name="Already Pushed", tool_name="upload_workout", payload={"workoutName": "Pushed"}
+        )
+        await self.db.update_workout(fresh_approved["id"], status="approved")
+        await self.db.update_workout(stale_approved["id"], status="approved")
+        await self.db.update_workout(pushed["id"], status="pushed", garmin_id="555")
+
+        old_ts = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
+        await self.db.conn.execute(
+            "UPDATE workouts SET updated_at = ? WHERE id = ?",
+            (old_ts, stale_approved["id"]),
+        )
+        await self.db.conn.commit()
+
+        # Timeout-bounded recovery resets only the stale row and preserves the fresh in-flight one
+        recovered_stale = await self.db.recover_stale_approved_workouts(stale_after_seconds=180)
+        self.assertEqual(recovered_stale, 1)
+        stale_row = await self.db.get_workout(stale_approved["id"])
+        fresh_row = await self.db.get_workout(fresh_approved["id"])
+        pushed_row = await self.db.get_workout(pushed["id"])
+        self.assertEqual(stale_row["status"], "failed")
+        self.assertIn("Verify on Garmin Connect", stale_row["error_message"])
+        self.assertEqual(fresh_row["status"], "approved")
+        self.assertEqual(pushed_row["status"], "pushed")
+
+        # Startup recovery (stale_after_seconds=None) resets remaining orphaned 'approved' rows
+        recovered_boot = await self.db.recover_stale_approved_workouts(
+            reason="Push interrupted before completion (server restarted)."
+        )
+        self.assertEqual(recovered_boot, 1)
+        fresh_after_boot = await self.db.get_workout(fresh_approved["id"])
+        self.assertEqual(fresh_after_boot["status"], "failed")
+        self.assertIn("server restarted", fresh_after_boot["error_message"])
+
+        # Recovered workout can now be explicitly retried by the user
+        mcp = _RecordingMCP()
+        retried = await approve_and_push_workout(self.db, mcp, fresh_approved["id"])
+        self.assertEqual(retried["status"], "pushed")
+        self.assertEqual(len(mcp.calls), 1)
+
+    async def test_cancelled_push_transitions_approved_row_to_failed(self) -> None:
+        draft = await self.db.create_workout_draft(
+            name="Cancelled Push",
+            tool_name="upload_workout",
+            payload={"workoutName": "Cancelled Push"},
+        )
+        started = asyncio.Event()
+        gate = asyncio.Event()
+        mcp = _RecordingMCP(started=started, gate=gate)
+
+        task = asyncio.create_task(approve_and_push_workout(self.db, mcp, draft["id"]))
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+
+        in_flight = await self.db.get_workout(draft["id"])
+        self.assertEqual(in_flight["status"], "approved")
+
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        after_cancel = await self.db.get_workout(draft["id"])
+        self.assertEqual(after_cancel["status"], "failed")
+        self.assertIn("cancelled", after_cancel["error_message"].lower())
 
 
 if __name__ == "__main__":

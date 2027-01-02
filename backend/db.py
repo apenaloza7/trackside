@@ -863,6 +863,62 @@ class Database:
         await self.conn.commit()
         return cur.rowcount == 1
 
+    async def recover_stale_approved_workouts(
+        self,
+        *,
+        stale_after_seconds: int | None = None,
+        reason: str = (
+            "Push interrupted before completion. "
+            "Verify on Garmin Connect before retrying."
+        ),
+    ) -> int:
+        """Reset orphaned 'approved' workouts back to 'failed' so they are not stuck at 409."""
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        if stale_after_seconds is None:
+            cur = await self.conn.execute(
+                """
+                UPDATE workouts
+                SET status = 'failed',
+                    error_message = ?,
+                    updated_at = ?
+                WHERE status = 'approved'
+                """,
+                (reason, now),
+            )
+            await self.conn.commit()
+            return cur.rowcount
+
+        cutoff = now_dt - timedelta(seconds=max(0, stale_after_seconds))
+        cur = await self.conn.execute(
+            "SELECT id, updated_at FROM workouts WHERE status = 'approved'"
+        )
+        rows = await cur.fetchall()
+        recovered = 0
+        for row in rows:
+            try:
+                updated_dt = datetime.fromisoformat(str(row["updated_at"]))
+                if updated_dt.tzinfo is None:
+                    updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                updated_dt = datetime.min.replace(tzinfo=timezone.utc)
+            if updated_dt <= cutoff:
+                upd = await self.conn.execute(
+                    """
+                    UPDATE workouts
+                    SET status = 'failed',
+                        error_message = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                      AND status = 'approved'
+                      AND updated_at = ?
+                    """,
+                    (reason, now, row["id"], row["updated_at"]),
+                )
+                recovered += upd.rowcount
+        await self.conn.commit()
+        return recovered
+
     async def update_workout(
         self,
         workout_id: str,

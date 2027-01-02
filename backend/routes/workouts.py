@@ -94,7 +94,7 @@ async def edit_workout(
         if not current:
             raise HTTPException(status_code=404, detail="Workout not found.")
         raise HTTPException(
-            status_code=409 if current["status"] in ("approved", "pushed") else 400,
+            status_code=400,
             detail=f"Workouts in status '{current['status']}' cannot be edited.",
         )
 

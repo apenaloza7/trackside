@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from typing import Any
@@ -321,6 +322,19 @@ async def approve_and_push_workout(
             error_message=schedule_warning,
         )
         return updated or workout
+    except asyncio.CancelledError:
+        try:
+            await db.update_workout(
+                workout_id,
+                status="failed",
+                error_message=(
+                    "Push was cancelled before completion. "
+                    "Verify on Garmin Connect before retrying."
+                ),
+            )
+        except Exception:
+            logger.exception("Failed to mark cancelled workout %s as failed", workout_id)
+        raise
     except Exception as exc:
         await db.update_workout(
             workout_id,

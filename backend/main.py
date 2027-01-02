@@ -30,6 +30,14 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 async def lifespan(app: FastAPI):
     db = Database(settings.db_path)
     await db.init()
+    recovered = await db.recover_stale_approved_workouts(
+        reason=(
+            "Push interrupted before completion (server restarted). "
+            "Verify on Garmin Connect before retrying."
+        )
+    )
+    if recovered:
+        logger.warning("Recovered %d orphaned approved workout(s) to failed state", recovered)
 
     mcp = GarminMCPClient(settings)
     sync_service = SyncService(settings, db, mcp)
