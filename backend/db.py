@@ -1112,14 +1112,26 @@ class Database:
             )
             return await self._get_chat_thread_unlocked(conn, thread_id)  # type: ignore[return-value]
 
+    async def _get_active_chat_thread_unlocked(
+        self,
+        conn: aiosqlite.Connection,
+    ) -> dict[str, Any] | None:
+        cur = await conn.execute(
+            "SELECT id FROM chat_threads WHERE archived = 0 ORDER BY updated_at DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+        return await self._get_chat_thread_unlocked(conn, row["id"]) if row else None
+
     async def ensure_active_chat_thread(self) -> dict[str, Any]:
+        # Listing threads calls this, so only take the write lock when a thread is missing.
+        active = await self._get_active_chat_thread_unlocked(self.conn)
+        if active is not None:
+            return active
+
         async with self.transaction() as conn:
-            cur = await conn.execute(
-                "SELECT id FROM chat_threads WHERE archived = 0 ORDER BY updated_at DESC LIMIT 1"
-            )
-            row = await cur.fetchone()
-            if row is not None:
-                return await self._get_chat_thread_unlocked(conn, row["id"])  # type: ignore[return-value]
+            active = await self._get_active_chat_thread_unlocked(conn)
+            if active is not None:
+                return active
 
             cur_def = await conn.execute(
                 "SELECT 1 FROM chat_threads WHERE id = 'default'"

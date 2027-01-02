@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from backend.db import Database
+from backend.routes.chat import list_chat_threads
 from backend.routes.workouts import WorkoutEditRequest, edit_workout
 
 
@@ -357,6 +358,23 @@ class DatabaseWriteSerializationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.db.get_workout(stale["id"]))["status"], "failed")
         self.assertIs(results["claim"], True)
         self.assertEqual((await self.db.get_workout(claimed["id"]))["status"], "approved")
+
+    async def test_list_chat_threads_does_not_need_write_lock_when_active_thread_exists(
+        self,
+    ) -> None:
+        """The thread list is a read; another process's write lock must not block it."""
+        thread = await self.db.create_chat_thread("Existing")
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(db=self.db))
+        )
+        other = sqlite3.connect(self.db_path, isolation_level=None)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            result = await asyncio.wait_for(list_chat_threads(request), timeout=2.0)
+        finally:
+            other.close()
+
+        self.assertIn(thread["id"], [t["id"] for t in result["threads"]])
 
 
 if __name__ == "__main__":
