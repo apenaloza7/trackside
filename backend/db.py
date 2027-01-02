@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiosqlite
 
+from backend.activities import RUNNING_SPORT_SQL_CLAUSE
+
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -302,12 +304,19 @@ class Database:
         await self.conn.commit()
         return not existed
 
-    async def list_activities(self, limit: int = 20) -> list[dict[str, Any]]:
+    async def list_activities(
+        self,
+        limit: int = 20,
+        *,
+        running_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        where_clause = f"WHERE {RUNNING_SPORT_SQL_CLAUSE}" if running_only else ""
         cur = await self.conn.execute(
-            """
+            f"""
             SELECT activity_id, date, name, sport_type, distance_m, duration_s,
                    avg_hr, max_hr, calories, elevation_m, updated_at
             FROM activities
+            {where_clause}
             ORDER BY date DESC
             LIMIT ?
             """,
@@ -320,13 +329,17 @@ class Database:
         self,
         start_date: str,
         limit: int = 300,
+        *,
+        running_only: bool = False,
     ) -> list[dict[str, Any]]:
+        extra_where = f"AND {RUNNING_SPORT_SQL_CLAUSE}" if running_only else ""
         cur = await self.conn.execute(
-            """
+            f"""
             SELECT activity_id, date, name, sport_type, distance_m, duration_s,
                    avg_hr, max_hr, calories, elevation_m, updated_at
             FROM activities
             WHERE substr(date, 1, 10) >= ?
+            {extra_where}
             ORDER BY date DESC
             LIMIT ?
             """,

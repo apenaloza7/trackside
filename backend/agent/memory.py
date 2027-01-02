@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from backend.activities import is_running_sport
 from backend.config import Settings
 from backend.db import Database
 
@@ -303,13 +304,13 @@ def _avg(vals: list[float]) -> float | None:
 
 def _short_sport_tag(sport_type: str) -> str:
     low = (sport_type or "").lower()
-    if "track" in low:
-        return "track"
-    if "treadmill" in low:
-        return "treadmill"
-    if "trail" in low:
-        return "trail"
-    if "run" in low:
+    if is_running_sport(low):
+        if "track" in low:
+            return "track"
+        if "treadmill" in low:
+            return "treadmill"
+        if "trail" in low:
+            return "trail"
         return "road"
     return low.replace("_", " ")
 
@@ -459,8 +460,8 @@ async def build_training_digest(db: Database, settings: Settings) -> dict[str, A
     athlete_metrics = await db.list_athlete_metrics()
     latest_sync = await db.latest_sync_run()
 
-    runs = [a for a in activities if "run" in str(a.get("sport_type", "")).lower()]
-    cross = [a for a in activities if "run" not in str(a.get("sport_type", "")).lower()]
+    runs = [a for a in activities if is_running_sport(a.get("sport_type"))]
+    cross = [a for a in activities if not is_running_sport(a.get("sport_type"))]
 
     lines: list[str] = ["## Running Digest (Auto-Computed from Local Garmin SQLite)"]
 
