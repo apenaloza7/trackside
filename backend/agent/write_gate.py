@@ -130,6 +130,27 @@ def _infer_description(tool_name: str, payload: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+_SCHEDULED_DATE_KEYS = (
+    "calendar_date",
+    "calendarDate",
+    "scheduled_date",
+    "start_date",
+    "date",
+)
+
+
+class WorkoutNotFoundError(ValueError):
+    """Raised when a workout draft cannot be found."""
+
+
+class WorkoutConflictError(Exception):
+    """Raised when a workout is already approved/in-progress or pushed."""
+
+
+class WorkoutInvalidStateError(Exception):
+    """Raised when a workout status does not permit the requested transition."""
+
+
 def sync_workout_metadata_to_payload(
     tool_name: str,
     payload: dict[str, Any],
@@ -137,6 +158,7 @@ def sync_workout_metadata_to_payload(
     name: str | None = None,
     description: str | None = None,
     scheduled_date: str | None = None,
+    clear_scheduled_date: bool = False,
 ) -> dict[str, Any]:
     """Keep payload fields aligned with edited card metadata without adding unsupported keys."""
     updated = copy.deepcopy(payload)
@@ -162,7 +184,12 @@ def sync_workout_metadata_to_payload(
         if nested is not None and "description" in nested:
             nested["description"] = description
 
-    if scheduled_date:
+    if clear_scheduled_date:
+        for key in _SCHEDULED_DATE_KEYS:
+            updated.pop(key, None)
+            if nested is not None:
+                nested.pop(key, None)
+    elif scheduled_date:
         clean_date = scheduled_date.strip()[:20]
         if "calendar_date" in updated:
             updated["calendar_date"] = clean_date
@@ -216,6 +243,18 @@ def _check_mcp_error_result(result: Any) -> str | None:
     return None
 
 
+def _raise_for_non_approvable_status(status: str) -> None:
+    if status in ("approved", "pushed"):
+        raise WorkoutConflictError(
+            f"Workout cannot be approved because it is already {status}."
+        )
+    if status == "rejected":
+        raise WorkoutInvalidStateError("Rejected workouts cannot be approved.")
+    raise WorkoutInvalidStateError(
+        f"Workout in status '{status}' cannot be approved."
+    )
+
+
 async def approve_and_push_workout(
     db: Database,
     mcp: GarminMCPClient,
@@ -223,9 +262,9 @@ async def approve_and_push_workout(
 ) -> dict[str, Any]:
     workout = await db.get_workout(workout_id)
     if not workout:
-        raise ValueError("Workout draft not found.")
-    if workout["status"] == "pushed":
-        return workout
+        raise WorkoutNotFoundError("Workout draft not found.")
+    if workout["status"] not in ("draft", "failed"):
+        _raise_for_non_approvable_status(workout["status"])
 
     tool_name = workout["tool_name"]
     push_payload = sync_workout_metadata_to_payload(
@@ -236,14 +275,15 @@ async def approve_and_push_workout(
         scheduled_date=workout.get("scheduled_date"),
     )
 
-    await db.update_workout(
-        workout_id,
-        status="approved",
-        payload=push_payload,
-        error_message=None,
-    )
+    claimed = await db.claim_workout_for_push(workout_id, payload=push_payload)
+    if not claimed:
+        current = await db.get_workout(workout_id)
+        if not current:
+            raise WorkoutNotFoundError("Workout draft not found.")
+        _raise_for_non_approvable_status(current["status"])
+
     try:
-        result = await mcp.call_tool(tool_name, push_payload)
+        result = await mcp.call_tool(tool_name, push_payload, retry=False)
         err_msg = _check_mcp_error_result(result)
         if err_msg:
             raise RuntimeError(err_msg)
@@ -265,6 +305,7 @@ async def approve_and_push_workout(
                 sched_res = await mcp.call_tool(
                     "schedule_workout",
                     {"workout_id": int(garmin_id), "calendar_date": sched_date},
+                    retry=False,
                 )
                 sched_err = _check_mcp_error_result(sched_res)
                 if sched_err:

@@ -162,7 +162,13 @@ class GarminMCPClient:
             return True
         return await self.connect()
 
-    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        retry: bool = True,
+    ) -> Any:
         args = arguments or {}
         async with self._call_lock:
             if self._session is None:
@@ -178,6 +184,14 @@ class GarminMCPClient:
                     timeout=45.0,
                 )
             except Exception as first_err:
+                if not retry:
+                    logger.warning(
+                        "MCP call %s failed (%s); retry disabled, closing session",
+                        name,
+                        first_err,
+                    )
+                    await self.close()
+                    raise
                 logger.warning("MCP call %s failed (%s); reconnecting once...", name, first_err)
                 await self.close()
                 ok = await self.connect()
