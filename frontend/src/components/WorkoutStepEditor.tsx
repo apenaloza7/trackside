@@ -46,6 +46,40 @@ const TARGET_LABELS: Record<TargetKind, string> = {
   power_range: "Power W",
 };
 
+type FocusableField =
+  | "dur"
+  | "hrMin"
+  | "hrMax"
+  | "paceFast"
+  | "paceSlow"
+  | "pwrMin"
+  | "pwrMax";
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(recB, key)) return false;
+    if (!deepEqual(recA[key], recB[key])) return false;
+  }
+  return true;
+}
+
 interface StepRowProps {
   step: NormalizedStep;
   editing: boolean;
@@ -102,36 +136,58 @@ function StepRow({
       : "220"
   );
 
+  const focusedFieldRef = useRef<FocusableField | null>(null);
   const lastSyncedRef = useRef<{ stepId: string; syncVersion: number }>({
     stepId: step.id,
     syncVersion,
   });
 
   // Sync local input buffers only on step identity change or external/edit-session reset,
-  // never on echoes of the user's own onChange edits.
+  // never on echoes of the user's own onChange edits or on an actively focused field.
   useEffect(() => {
+    if (!editing) {
+      focusedFieldRef.current = null;
+    }
     if (
       lastSyncedRef.current.stepId === step.id &&
       lastSyncedRef.current.syncVersion === syncVersion
     ) {
       return;
     }
+    const stepChanged = lastSyncedRef.current.stepId !== step.id;
     lastSyncedRef.current = { stepId: step.id, syncVersion };
-    setUnit(step.preferredUnit);
-    setDurInput(
-      baseValueToUnitDisplay(step.durationKind, step.durationValue, step.preferredUnit)
-    );
-    if (step.target.kind === "hr_range") {
-      if (step.target.min != null) setHrMinInput(String(step.target.min));
-      if (step.target.max != null) setHrMaxInput(String(step.target.max));
-    } else if (step.target.kind === "pace_range") {
-      if (step.target.min != null) setPaceFastInput(formatPaceSec(step.target.min));
-      if (step.target.max != null) setPaceSlowInput(formatPaceSec(step.target.max));
-    } else if (step.target.kind === "power_range") {
-      if (step.target.min != null) setPwrMinInput(String(step.target.min));
-      if (step.target.max != null) setPwrMaxInput(String(step.target.max));
+
+    const activeField = editing && !stepChanged ? focusedFieldRef.current : null;
+
+    if (activeField !== "dur") {
+      setUnit(step.preferredUnit);
+      setDurInput(
+        baseValueToUnitDisplay(step.durationKind, step.durationValue, step.preferredUnit)
+      );
     }
-  }, [step, syncVersion]);
+    if (step.target.kind === "hr_range") {
+      if (activeField !== "hrMin" && step.target.min != null) {
+        setHrMinInput(String(step.target.min));
+      }
+      if (activeField !== "hrMax" && step.target.max != null) {
+        setHrMaxInput(String(step.target.max));
+      }
+    } else if (step.target.kind === "pace_range") {
+      if (activeField !== "paceFast" && step.target.min != null) {
+        setPaceFastInput(formatPaceSec(step.target.min));
+      }
+      if (activeField !== "paceSlow" && step.target.max != null) {
+        setPaceSlowInput(formatPaceSec(step.target.max));
+      }
+    } else if (step.target.kind === "power_range") {
+      if (activeField !== "pwrMin" && step.target.min != null) {
+        setPwrMinInput(String(step.target.min));
+      }
+      if (activeField !== "pwrMax" && step.target.max != null) {
+        setPwrMaxInput(String(step.target.max));
+      }
+    }
+  }, [step, editing, syncVersion]);
 
   const targetBadge = formatTargetBadge(step.target);
   const durationBadge = formatStepDuration(step.durationKind, step.durationValue);
@@ -269,11 +325,15 @@ function StepRow({
                     className="step-input-num num"
                     value={durInput}
                     aria-label={`${step.label} duration`}
+                    onFocus={() => {
+                      focusedFieldRef.current = "dur";
+                    }}
                     onChange={(e) => {
                       setDurInput(e.target.value);
                       commitDuration(unit, e.target.value, false);
                     }}
                     onBlur={() => {
+                      if (focusedFieldRef.current === "dur") focusedFieldRef.current = null;
                       commitDuration(unit, durInput, true);
                     }}
                   />
@@ -357,9 +417,15 @@ function StepRow({
                       className="step-input-sm num"
                       value={hrMinInput}
                       aria-label="Min HR bpm"
+                      onFocus={() => {
+                        focusedFieldRef.current = "hrMin";
+                      }}
                       onChange={(e) => {
                         setHrMinInput(e.target.value);
                         commitHrRange(e.target.value, hrMaxInput);
+                      }}
+                      onBlur={() => {
+                        if (focusedFieldRef.current === "hrMin") focusedFieldRef.current = null;
                       }}
                     />
                     <span className="range-dash">–</span>
@@ -371,9 +437,15 @@ function StepRow({
                       className="step-input-sm num"
                       value={hrMaxInput}
                       aria-label="Max HR bpm"
+                      onFocus={() => {
+                        focusedFieldRef.current = "hrMax";
+                      }}
                       onChange={(e) => {
                         setHrMaxInput(e.target.value);
                         commitHrRange(hrMinInput, e.target.value);
+                      }}
+                      onBlur={() => {
+                        if (focusedFieldRef.current === "hrMax") focusedFieldRef.current = null;
                       }}
                     />
                     <span className="step-unit-fixed">bpm</span>
@@ -389,11 +461,15 @@ function StepRow({
                       value={paceFastInput}
                       placeholder="7:20"
                       aria-label="Fast pace min/mi"
+                      onFocus={() => {
+                        focusedFieldRef.current = "paceFast";
+                      }}
                       onChange={(e) => {
                         setPaceFastInput(e.target.value);
                         commitPaceRange(e.target.value, paceSlowInput, false);
                       }}
                       onBlur={() => {
+                        if (focusedFieldRef.current === "paceFast") focusedFieldRef.current = null;
                         const parsed = parsePaceStr(paceFastInput);
                         if (parsed != null) {
                           const formatted = formatPaceSec(parsed);
@@ -410,11 +486,15 @@ function StepRow({
                       value={paceSlowInput}
                       placeholder="7:45"
                       aria-label="Slow pace min/mi"
+                      onFocus={() => {
+                        focusedFieldRef.current = "paceSlow";
+                      }}
                       onChange={(e) => {
                         setPaceSlowInput(e.target.value);
                         commitPaceRange(paceFastInput, e.target.value, false);
                       }}
                       onBlur={() => {
+                        if (focusedFieldRef.current === "paceSlow") focusedFieldRef.current = null;
                         const parsed = parsePaceStr(paceSlowInput);
                         if (parsed != null) {
                           const formatted = formatPaceSec(parsed);
@@ -436,9 +516,15 @@ function StepRow({
                       className="step-input-sm num"
                       value={pwrMinInput}
                       aria-label="Min watts"
+                      onFocus={() => {
+                        focusedFieldRef.current = "pwrMin";
+                      }}
                       onChange={(e) => {
                         setPwrMinInput(e.target.value);
                         commitPowerRange(e.target.value, pwrMaxInput);
+                      }}
+                      onBlur={() => {
+                        if (focusedFieldRef.current === "pwrMin") focusedFieldRef.current = null;
                       }}
                     />
                     <span className="range-dash">–</span>
@@ -449,9 +535,15 @@ function StepRow({
                       className="step-input-sm num"
                       value={pwrMaxInput}
                       aria-label="Max watts"
+                      onFocus={() => {
+                        focusedFieldRef.current = "pwrMax";
+                      }}
                       onChange={(e) => {
                         setPwrMaxInput(e.target.value);
                         commitPowerRange(pwrMinInput, e.target.value);
+                      }}
+                      onBlur={() => {
+                        if (focusedFieldRef.current === "pwrMax") focusedFieldRef.current = null;
                       }}
                     />
                     <span className="step-unit-fixed">W</span>
@@ -556,7 +648,7 @@ export function WorkoutStepEditor({
   onChangePayload,
 }: WorkoutStepEditorProps) {
   const emittedPayloadsRef = useRef<WeakSet<Record<string, unknown>>>(new WeakSet());
-  const lastEmittedJsonRef = useRef<string | null>(null);
+  const lastEmittedPayloadRef = useRef<Record<string, unknown> | null>(null);
   const prevInputsRef = useRef({ toolName, payload, editing });
   const [syncVersion, setSyncVersion] = useState(0);
 
@@ -569,20 +661,20 @@ export function WorkoutStepEditor({
     const payloadChanged = prev.payload !== payload;
 
     if (editingChanged || toolChanged) {
-      lastEmittedJsonRef.current = null;
+      lastEmittedPayloadRef.current = null;
       setSyncVersion((v) => v + 1);
       return;
     }
 
     if (payloadChanged) {
       const isOwnRef = emittedPayloadsRef.current.has(payload);
-      const isOwnJson =
+      const isOwnStructural =
         !isOwnRef &&
-        lastEmittedJsonRef.current !== null &&
-        JSON.stringify(payload) === lastEmittedJsonRef.current;
+        lastEmittedPayloadRef.current !== null &&
+        deepEqual(payload, lastEmittedPayloadRef.current);
 
-      if (!isOwnRef && !isOwnJson) {
-        lastEmittedJsonRef.current = null;
+      if (!isOwnRef && !isOwnStructural) {
+        lastEmittedPayloadRef.current = null;
         setSyncVersion((v) => v + 1);
       }
     }
@@ -598,7 +690,7 @@ export function WorkoutStepEditor({
 
   function emitPayload(nextPayload: Record<string, unknown>) {
     emittedPayloadsRef.current.add(nextPayload);
-    lastEmittedJsonRef.current = JSON.stringify(nextPayload);
+    lastEmittedPayloadRef.current = nextPayload;
     onChangePayload(nextPayload);
   }
 

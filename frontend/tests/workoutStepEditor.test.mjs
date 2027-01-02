@@ -276,7 +276,7 @@ after(() => {
   if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function renderEditor(initialPayload, initialEditing = true) {
+function renderEditor(initialPayload, initialEditing = true, transformOnChange = null) {
   let payload = initialPayload;
   let editing = initialEditing;
   const freshRuntime = createMiniReactRuntime();
@@ -288,7 +288,7 @@ function renderEditor(initialPayload, initialEditing = true) {
       payload,
       editing,
       onChangePayload: (next) => {
-        payload = next;
+        payload = transformOnChange ? transformOnChange(next) : next;
       },
     })
   );
@@ -306,6 +306,18 @@ function renderEditor(initialPayload, initialEditing = true) {
     },
     flush: () => mounted.flush(),
   };
+}
+
+function cloneWithReversedKeys(value) {
+  if (Array.isArray(value)) return value.map(cloneWithReversedKeys);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).reverse()) {
+      out[key] = cloneWithReversedKeys(value[key]);
+    }
+    return out;
+  }
+  return value;
 }
 
 describe("parsePaceStr", () => {
@@ -464,5 +476,99 @@ describe("WorkoutStepEditor typing flows", () => {
 
     assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
     assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "15");
+  });
+
+  it("preserves manually chosen units (e.g. 120 sec, 1000 m, open -> min)", () => {
+    const editor = renderEditor(makeDtoWorkoutPayload(), true);
+
+    // Switch min -> sec and type 120 (pickTimeUnit(120) === "min", must stay "sec")
+    findByAriaLabel(editor.getTree(), "Warmup unit").props.onChange({ target: { value: "sec" } });
+    editor.flush();
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "120" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "sec");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "120");
+    assert.equal(editor.getPayload().workoutSegments[0].workoutSteps[0].endConditionValue, 120);
+
+    // Switch sec -> m and type 1000 (pickDistanceUnit(1000) === "km", must stay "m")
+    findByAriaLabel(editor.getTree(), "Warmup unit").props.onChange({ target: { value: "m" } });
+    editor.flush();
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "1000" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "m");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "1000");
+
+    // Switch m -> open -> min
+    findByAriaLabel(editor.getTree(), "Warmup unit").props.onChange({ target: { value: "open" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "open");
+    findByAriaLabel(editor.getTree(), "Warmup unit").props.onChange({ target: { value: "min" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "5");
+  });
+
+  it("handles slow pace typing ('8:15') and bare integer blur ('9' -> '9:00')", () => {
+    const editor = renderEditor(makeDtoWorkoutPayload(), true);
+
+    for (const typed of ["", "8", "8:", "8:1", "8:15"]) {
+      findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.onChange({
+        target: { value: typed },
+      });
+      editor.flush();
+      assert.equal(findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.value, typed);
+    }
+
+    let parsed = workoutSteps.parseWorkoutPayload("create_workout", editor.getPayload());
+    assert.equal(parsed.blocks[0].target.max, 495);
+
+    findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.onChange({
+      target: { value: "9" },
+    });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.value, "9");
+
+    findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.onBlur();
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Slow pace min/mi").props.value, "9:00");
+    parsed = workoutSteps.parseWorkoutPayload("create_workout", editor.getPayload());
+    assert.equal(parsed.blocks[0].target.max, 540);
+  });
+
+  it("survives parent cloning with reordered keys on every onChangePayload", () => {
+    const editor = renderEditor(makeDtoWorkoutPayload(), true, cloneWithReversedKeys);
+
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "1" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "1");
+
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "12" } });
+    editor.flush();
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "12");
+  });
+
+  it("protects actively focused field even if parent injects extra metadata on onChangePayload", () => {
+    let rev = 0;
+    const editor = renderEditor(makeDtoWorkoutPayload(), true, (next) => ({
+      ...cloneWithReversedKeys(next),
+      _revision: ++rev,
+    }));
+
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onFocus();
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "1" } });
+    editor.flush();
+
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "1");
+
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onChange({ target: { value: "12" } });
+    editor.flush();
+    findByAriaLabel(editor.getTree(), "Warmup duration").props.onBlur();
+    editor.flush();
+
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup unit").props.value, "min");
+    assert.equal(findByAriaLabel(editor.getTree(), "Warmup duration").props.value, "12");
   });
 });
