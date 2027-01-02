@@ -241,8 +241,8 @@ class Database:
             )
             self._conn.row_factory = aiosqlite.Row
             await self._conn.executescript(SCHEMA_SQL)
-            await self._conn.execute("BEGIN IMMEDIATE")
             try:
+                await self._conn.execute("BEGIN IMMEDIATE")
                 # Lightweight additive migration for existing SQLite databases
                 cur = await self._conn.execute("PRAGMA table_info(chat_messages)")
                 cols = {row["name"] for row in await cur.fetchall()}
@@ -362,13 +362,10 @@ class Database:
                                 row["created_at"],
                             ),
                         )
+                await self._conn.commit()
             except BaseException:
-                if self._conn.in_transaction:
-                    await self._conn.execute("ROLLBACK")
+                await self._conn.rollback()
                 raise
-            else:
-                if self._conn.in_transaction:
-                    await self._conn.execute("COMMIT")
 
     async def close(self) -> None:
         async with self._write_lock:
@@ -387,16 +384,13 @@ class Database:
         """Serialize write transactions on the shared SQLite connection."""
         async with self._write_lock:
             conn = self.conn
-            await conn.execute("BEGIN IMMEDIATE")
             try:
+                await conn.execute("BEGIN IMMEDIATE")
                 yield conn
+                await conn.commit()
             except BaseException:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK")
+                await conn.rollback()
                 raise
-            else:
-                if conn.in_transaction:
-                    await conn.execute("COMMIT")
 
     # --- Activities ---
 

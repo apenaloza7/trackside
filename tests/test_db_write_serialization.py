@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from backend.db import Database
+from backend.routes.workouts import WorkoutEditRequest, edit_workout
 
 
 class DatabaseWriteSerializationTests(unittest.IsolatedAsyncioTestCase):
@@ -262,6 +265,98 @@ class DatabaseWriteSerializationTests(unittest.IsolatedAsyncioTestCase):
         runs = await self.db.list_sync_runs(limit=10)
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0]["details"], "after-cancel")
+
+    async def test_cancel_while_begin_waits_does_not_orphan_transaction(self) -> None:
+        """Cancelling a writer blocked in BEGIN leaves the connection usable."""
+        other_process = sqlite3.connect(self.db_path, isolation_level=None)
+        self.addCleanup(other_process.close)
+        other_process.execute("BEGIN IMMEDIATE")
+
+        task = asyncio.create_task(
+            self.db.record_sync_run("manual", "ok", details="cancelled")
+        )
+        await asyncio.sleep(0.05)
+        self.assertFalse(task.done())
+        task.cancel()
+        await asyncio.sleep(0.05)
+        other_process.execute("ROLLBACK")
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        await self.db.record_sync_run("manual", "ok", details="after-cancel")
+        runs = await self.db.list_sync_runs(limit=10)
+        self.assertEqual([run["details"] for run in runs], ["after-cancel"])
+        other_process.execute("BEGIN IMMEDIATE")
+        other_process.execute("ROLLBACK")
+
+    async def test_failed_commit_rolls_back_and_allows_subsequent_writes(self) -> None:
+        """A COMMIT rejected by a deferred constraint leaves no open transaction."""
+        await self.db.conn.executescript(
+            """
+            CREATE TABLE parent (id INTEGER PRIMARY KEY);
+            CREATE TABLE child (
+                parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED
+            );
+            """
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            async with self.db.transaction() as conn:
+                await conn.execute("INSERT INTO child (parent_id) VALUES (1)")
+
+        await self.db.record_sync_run("manual", "ok", details="after-failed-commit")
+        runs = await self.db.list_sync_runs(limit=10)
+        self.assertEqual([run["details"] for run in runs], ["after-failed-commit"])
+        cur = await self.db.conn.execute("SELECT COUNT(*) FROM child")
+        self.assertEqual((await cur.fetchone())[0], 0)
+
+    async def test_workout_writes_do_not_commit_another_transaction(self) -> None:
+        """Date clears, push claims, and stale recovery wait for an open transaction."""
+        edited, claimed, stale = [
+            await self.db.create_workout_draft(
+                name, "upload_workout", {}, scheduled_date="2026-12-31"
+            )
+            for name in ("Edited", "Claimed", "Stale")
+        ]
+        await self.db.update_workout(stale["id"], status="approved")
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=self.db)))
+        writes = {
+            "edit": lambda: edit_workout(
+                edited["id"], WorkoutEditRequest(scheduled_date=""), request
+            ),
+            "recover all": lambda: self.db.recover_stale_approved_workouts(),
+            "recover by age": lambda: self.db.recover_stale_approved_workouts(
+                stale_after_seconds=0
+            ),
+            "claim": lambda: self.db.claim_workout_for_push(claimed["id"], payload={}),
+        }
+        results: dict[str, Any] = {}
+        for name, write in writes.items():
+            with self.subTest(write=name):
+                if name == "recover by age":
+                    await self.db.update_workout(stale["id"], status="approved")
+                with self.assertRaisesRegex(RuntimeError, "simulated failure"):
+                    async with self.db.transaction() as conn:
+                        await conn.execute(
+                            """
+                            INSERT INTO sync_runs (trigger, status, items_added, details, ran_at)
+                            VALUES ('manual', 'ok', 0, 'must-rollback', '2026-12-30T00:00:00+00:00')
+                            """
+                        )
+                        task = asyncio.create_task(write())
+                        await asyncio.sleep(0.05)
+                        finished_early = task.done()
+                        raise RuntimeError("simulated failure")
+                results[name] = await asyncio.wait_for(task, timeout=5.0)
+                self.assertFalse(finished_early)
+                self.assertEqual(await self.db.list_sync_runs(limit=10), [])
+
+        self.assertIsNone(results["edit"]["workout"]["scheduled_date"])
+        self.assertIsNone((await self.db.get_workout(edited["id"]))["scheduled_date"])
+        self.assertEqual(results["recover all"], 1)
+        self.assertEqual(results["recover by age"], 1)
+        self.assertEqual((await self.db.get_workout(stale["id"]))["status"], "failed")
+        self.assertIs(results["claim"], True)
+        self.assertEqual((await self.db.get_workout(claimed["id"]))["status"], "approved")
 
 
 if __name__ == "__main__":
