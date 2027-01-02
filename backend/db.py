@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS daily_health (
     hrv_status TEXT,
     body_battery INTEGER,
     readiness_score INTEGER,
+    readiness_locked INTEGER NOT NULL DEFAULT 0,
     resting_hr INTEGER,
     steps INTEGER,
     raw_json TEXT NOT NULL,
@@ -148,6 +149,80 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_readiness_score(entry: dict[str, Any]) -> int | None:
+    raw = entry.get("score")
+    if raw is None:
+        raw = entry.get("trainingReadinessScore")
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return None
+    try:
+        return int(round(float(raw)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _readiness_entry_context(entry: dict[str, Any]) -> str:
+    raw = entry.get("context")
+    if raw is None:
+        raw = entry.get("inputContext")
+    return str(raw or "").strip().upper()
+
+
+def _readiness_entry_timestamp(entry: dict[str, Any]) -> str:
+    raw = entry.get("timestamp")
+    if raw is None:
+        raw = entry.get("timestampLocal")
+    return str(raw or "").strip()
+
+
+def extract_morning_readiness(payload: Any) -> tuple[int | None, bool]:
+    """Extract the morning readiness score from a Garmin readiness payload.
+
+    Returns ``(score, is_morning_wakeup)`` where ``is_morning_wakeup`` is True
+    when the score comes from an explicit ``AFTER_WAKEUP_RESET`` snapshot
+    (Garmin's Morning Report reading). When no ``AFTER_WAKEUP_RESET`` entry is
+    present yet, falls back to the earliest snapshot of the day (since Garmin
+    returns snapshots in reverse chronological order) with
+    ``is_morning_wakeup=False`` so a later wake-up snapshot can still upgrade
+    and lock the day's score.
+    """
+    if isinstance(payload, dict):
+        candidates = [payload]
+    elif isinstance(payload, list):
+        candidates = [item for item in payload if isinstance(item, dict)]
+    else:
+        return None, False
+
+    scored: list[tuple[int, dict[str, Any], int]] = []
+    for idx, entry in enumerate(candidates):
+        score = _parse_readiness_score(entry)
+        if score is not None:
+            scored.append((idx, entry, score))
+
+    if not scored:
+        return None, False
+
+    def _pick_earliest(items: list[tuple[int, dict[str, Any], int]]) -> int:
+        with_ts = [
+            (_readiness_entry_timestamp(entry), -idx, score)
+            for idx, entry, score in items
+            if _readiness_entry_timestamp(entry)
+        ]
+        if with_ts:
+            with_ts.sort(key=lambda t: (t[0], t[1]))
+            return with_ts[0][2]
+        # Garmin returns newest-first, so the last entry is the earliest.
+        return items[-1][2]
+
+    wakeup_entries = [
+        item for item in scored if _readiness_entry_context(item[1]) == "AFTER_WAKEUP_RESET"
+    ]
+    if wakeup_entries:
+        return _pick_earliest(wakeup_entries), True
+
+    return _pick_earliest(scored), False
+
+
 class Database:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -169,6 +244,40 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT DEFAULT '{}'"
             )
+
+        cur = await self._conn.execute("PRAGMA table_info(daily_health)")
+        health_cols = {row["name"] for row in await cur.fetchall()}
+        if "readiness_locked" not in health_cols:
+            await self._conn.execute(
+                "ALTER TABLE daily_health ADD COLUMN readiness_locked INTEGER NOT NULL DEFAULT 0"
+            )
+
+        # Idempotent backfill: lock existing daily_health rows to their AFTER_WAKEUP_RESET
+        # morning readiness score when present in raw_json.
+        cur = await self._conn.execute(
+            """
+            SELECT date, readiness_score, raw_json
+            FROM daily_health
+            WHERE readiness_locked = 0
+            """
+        )
+        for row in await cur.fetchall():
+            try:
+                raw = json.loads(row["raw_json"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            score, is_morning = extract_morning_readiness(raw.get("readiness"))
+            if is_morning and score is not None:
+                await self._conn.execute(
+                    """
+                    UPDATE daily_health
+                    SET readiness_score = ?, readiness_locked = 1
+                    WHERE date = ?
+                    """,
+                    (score, row["date"]),
+                )
 
         # Backfill chat_threads for any existing chat_messages session IDs
         cur = await self._conn.execute(
@@ -442,19 +551,34 @@ class Database:
 
     async def upsert_daily_health(self, item: dict[str, Any]) -> None:
         now = utc_now_iso()
+        readiness_score = item.get("readiness_score")
+        readiness_locked = 1 if (item.get("readiness_locked") and readiness_score is not None) else 0
         await self.conn.execute(
             """
             INSERT INTO daily_health (
                 date, sleep_score, sleep_seconds, hrv, hrv_status,
-                body_battery, readiness_score, resting_hr, steps, raw_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                body_battery, readiness_score, readiness_locked,
+                resting_hr, steps, raw_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(date) DO UPDATE SET
                 sleep_score = COALESCE(excluded.sleep_score, daily_health.sleep_score),
                 sleep_seconds = COALESCE(excluded.sleep_seconds, daily_health.sleep_seconds),
                 hrv = COALESCE(excluded.hrv, daily_health.hrv),
                 hrv_status = COALESCE(excluded.hrv_status, daily_health.hrv_status),
                 body_battery = COALESCE(excluded.body_battery, daily_health.body_battery),
-                readiness_score = COALESCE(excluded.readiness_score, daily_health.readiness_score),
+                readiness_score = CASE
+                    WHEN daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL
+                        THEN daily_health.readiness_score
+                    WHEN excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL
+                        THEN excluded.readiness_score
+                    ELSE COALESCE(daily_health.readiness_score, excluded.readiness_score)
+                END,
+                readiness_locked = CASE
+                    WHEN (daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL)
+                         OR (excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL)
+                        THEN 1
+                    ELSE 0
+                END,
                 resting_hr = COALESCE(excluded.resting_hr, daily_health.resting_hr),
                 steps = COALESCE(excluded.steps, daily_health.steps),
                 raw_json = excluded.raw_json,
@@ -467,7 +591,8 @@ class Database:
                 item.get("hrv"),
                 item.get("hrv_status"),
                 item.get("body_battery"),
-                item.get("readiness_score"),
+                readiness_score,
+                readiness_locked,
                 item.get("resting_hr"),
                 item.get("steps"),
                 json.dumps(item.get("raw", {}), default=str),

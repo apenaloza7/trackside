@@ -99,6 +99,7 @@ function formatTriggerLabel(run: SyncRun, tz?: string): string {
           hour12: false,
         });
         const hour = Number.parseInt(hourStr, 10);
+        if (hour >= 6 && hour < 12) return "8 AM Cron";
         if (hour >= 12 && hour < 18) return "2 PM Cron";
         if (hour >= 18 || hour < 6) return "10 PM Cron";
       } catch {
@@ -566,6 +567,7 @@ export function SystemStatusSheet({
                   <div className="ops-cron-grid">
                     {(
                       [
+                        ["Last 8 AM", syncInfo.scheduled_summary.last_8am],
                         ["Last 2 PM", syncInfo.scheduled_summary.last_2pm],
                         ["Last 10 PM", syncInfo.scheduled_summary.last_10pm],
                       ] as const

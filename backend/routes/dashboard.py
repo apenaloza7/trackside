@@ -142,7 +142,7 @@ async def get_status(request: Request) -> dict[str, Any]:
         "mcp_error": mcp.last_error,
         "sync_running": sync_service.is_running,
         "last_sync": latest_sync,
-        "schedule": "Daily at 2:00 PM & 10:00 PM",
+        "schedule": "Daily at 8:00 AM, 2:00 PM & 10:00 PM",
         "models": {
             "fast": settings.claude_fast_model,
             "coach": settings.claude_coach_model,

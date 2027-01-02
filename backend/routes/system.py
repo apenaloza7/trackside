@@ -322,12 +322,13 @@ def _summarize_scheduled_runs(
     cron_runs: list[dict[str, Any]],
     tz_name: str,
 ) -> dict[str, Any]:
-    """Identify the most recent 2 PM and 10 PM scheduled sync runs in local time."""
+    """Identify the most recent 8 AM, 2 PM, and 10 PM scheduled sync runs in local time."""
     try:
         tz: Any = ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, KeyError, ValueError):
         tz = timezone.utc
 
+    last_8am: dict[str, Any] | None = None
     last_2pm: dict[str, Any] | None = None
     last_10pm: dict[str, Any] | None = None
 
@@ -336,17 +337,21 @@ def _summarize_scheduled_runs(
         if dt is None:
             continue
         local_hour = dt.astimezone(tz).hour
+        # 8 AM slot (08:00): allow 06:00..11:59 local
+        if last_8am is None and 6 <= local_hour < 12:
+            last_8am = run
         # 2 PM slot (14:00): allow 12:00..17:59 local
-        if last_2pm is None and 12 <= local_hour < 18:
+        elif last_2pm is None and 12 <= local_hour < 18:
             last_2pm = run
         # 10 PM slot (22:00): allow 18:00..23:59 or 00:00..05:59 local
         elif last_10pm is None and (local_hour >= 18 or local_hour < 6):
             last_10pm = run
-        if last_2pm is not None and last_10pm is not None:
+        if last_8am is not None and last_2pm is not None and last_10pm is not None:
             break
 
     return {
         "last_scheduled": cron_runs[0] if cron_runs else None,
+        "last_8am": last_8am,
         "last_2pm": last_2pm,
         "last_10pm": last_10pm,
     }
@@ -426,7 +431,7 @@ async def get_system_status(request: Request) -> dict[str, Any]:
         "garmin": garmin_info,
         "sync": {
             "running": sync_service.is_running,
-            "schedule": "Daily at 2:00 PM & 10:00 PM",
+            "schedule": "Daily at 8:00 AM, 2:00 PM & 10:00 PM",
             "tz": settings.tz,
             "last_run": latest_sync,
             "scheduled_summary": scheduled_summary,

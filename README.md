@@ -47,7 +47,7 @@ Self-hosted Garmin training dashboard, scheduled sync service, and AI Coach buil
 
 ### Option 1: Docker Compose (Recommended — Pi, Linux, Mac, NAS)
 
-Works on both `arm64` (Raspberry Pi 5 / Apple Silicon) and `amd64` with built-in scheduled syncs (2:00 PM & 10:00 PM in your `TZ`):
+Works on both `arm64` (Raspberry Pi 5 / Apple Silicon) and `amd64` with built-in scheduled syncs (8:00 AM, 2:00 PM & 10:00 PM in your `TZ`):
 
 ```bash
 git clone https://github.com/apenaloza7/trackside.git
@@ -98,7 +98,7 @@ cp .env.example .env
 chmod 600 .env
 # Edit .env (set TZ and optional ANTHROPIC_API_KEY)
 
-# 4. Start web server + 2 PM / 10 PM scheduled sync with PM2
+# 4. Start web server + 8 AM / 2 PM / 10 PM scheduled sync with PM2
 pm2 start ecosystem.config.js
 pm2 save
 
@@ -156,10 +156,10 @@ Trackside launches fullscreen with its own Home Screen icon (`apple-touch-icon.p
 | `CLAUDE_COACH_MODEL` | `claude-sonnet-5-6` | Model used for `Coach` mode and complex planning/workout design. |
 | `HOST` | `127.0.0.1` | Bind host for Uvicorn (keep `127.0.0.1` outside Docker). |
 | `PORT` | `8081` | Server port (read by FastAPI, PM2, and Docker Compose). |
-| `TZ` | `America/New_York` | Timezone for daily health dates and 2 PM / 10 PM scheduled syncs. |
+| `TZ` | `America/New_York` | Timezone for daily health dates and 8 AM / 2 PM / 10 PM scheduled syncs. |
 | `DB_PATH` | `data/activities.db` | Path to local SQLite database. |
 | `GARMIN_TOKENS_DIR` | `~/.garminconnect` | Directory storing Garmin OAuth tokens created by `garmin-mcp-auth`. |
-| `SYNC_HOURS` | `14,22` | *(Docker only)* Comma-separated 24h hours for scheduled syncs. |
+| `SYNC_HOURS` | `8,14,22` | *(Docker only)* Comma-separated 24h hours for scheduled syncs. |
 
 ---
 

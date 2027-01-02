@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from backend.config import Settings
-from backend.db import Database
+from backend.db import Database, extract_morning_readiness
 from backend.mcp_client import GarminMCPClient
 
 logger = logging.getLogger(__name__)
@@ -195,12 +195,12 @@ def _extract_hrv_fields(payload: Any) -> dict[str, Any]:
 
 
 def _extract_readiness_fields(payload: Any) -> dict[str, Any]:
-    if isinstance(payload, list) and payload:
-        payload = payload[0]
-    if not isinstance(payload, dict):
+    score, is_morning = extract_morning_readiness(payload)
+    if score is None:
         return {}
     return {
-        "readiness_score": _as_int(payload.get("score") or payload.get("trainingReadinessScore")),
+        "readiness_score": score,
+        "readiness_locked": is_morning,
     }
 
 
@@ -321,7 +321,10 @@ class SyncService:
         # 2. Sync recent daily health metrics
         sleep_tool = _find_tool(tools, ["get_sleep_data", "get_sleep"])
         hrv_tool = _find_tool(tools, ["get_hrv_data", "get_hrv"])
-        readiness_tool = _find_tool(tools, ["get_training_readiness"])
+        readiness_tool = _find_tool(
+            tools,
+            ["get_training_readiness", "get_morning_training_readiness"],
+        )
         stats_tool = _find_tool(tools, ["get_stats", "get_user_summary", "get_daily_summary"])
 
         health_synced = 0

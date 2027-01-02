@@ -58,7 +58,7 @@ module.exports = {
       exec_mode: "fork",
       instances: 1,
       autorestart: false,
-      cron_restart: "0 14,22 * * *",
+      cron_restart: "0 8,14,22 * * *",
       max_memory_restart: "200M",
       env: {
         TZ,

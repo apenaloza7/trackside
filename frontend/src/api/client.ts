@@ -312,6 +312,7 @@ export interface SystemSyncInfo {
   last_run: SyncRun | null;
   scheduled_summary: {
     last_scheduled: SyncRun | null;
+    last_8am: SyncRun | null;
     last_2pm: SyncRun | null;
     last_10pm: SyncRun | null;
   };

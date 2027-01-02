@@ -16,7 +16,7 @@ services:
       GARMINTOKENS: /tokens
       TZ: ${TZ:-America/New_York}
       ENABLE_SYNC_SCHEDULER: ${ENABLE_SYNC_SCHEDULER:-true}
-      SYNC_HOURS: ${SYNC_HOURS:-14,22}
+      SYNC_HOURS: ${SYNC_HOURS:-8,14,22}
     ports:
       # Bound to localhost by default so it is never exposed to public LAN/internet.
       # Access privately from your phone via `tailscale serve --bg http://127.0.0.1:8081`.

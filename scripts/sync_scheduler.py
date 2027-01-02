@@ -2,7 +2,7 @@
 """Lightweight scheduled sync loop for Docker containers.
 
 Triggers the running local FastAPI server at the configured hours (default:
-14:00 and 22:00 in TZ) using the same `pm2_cron` trigger so scheduled sync
+8:00, 14:00, and 22:00 in TZ) using the same `pm2_cron` trigger so scheduled sync
 status appears identically in the System Status sheet.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def _parse_sync_hours(raw: str) -> list[int]:
                 hours.append(hour)
         except ValueError:
             continue
-    return sorted(set(hours)) or [14, 22]
+    return sorted(set(hours)) or [8, 14, 22]
 
 
 def _load_tz(tz_name: str) -> ZoneInfo:
@@ -83,7 +83,7 @@ def main() -> int:
 
     tz_name = os.getenv("TZ", "America/New_York").strip() or "America/New_York"
     port = int(os.getenv("PORT", "8081"))
-    hours = _parse_sync_hours(os.getenv("SYNC_HOURS", "14,22"))
+    hours = _parse_sync_hours(os.getenv("SYNC_HOURS", "8,14,22"))
     tz = _load_tz(tz_name)
 
     logger.info(
