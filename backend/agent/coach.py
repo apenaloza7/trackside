@@ -127,6 +127,31 @@ def _strip_thinking_blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any
     return cleaned
 
 
+def _normalize_message_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize persisted chat history for Anthropic's Messages API.
+
+    Anthropic requires the conversation to begin with a "user" message and
+    strictly alternate between "user" and "assistant" roles. Windowed queries
+    (e.g. limit=16 after 8 pairs + turn 9) can start on an "assistant" row,
+    and failed/aborted turns can leave consecutive same-role rows.
+    """
+    filtered: list[dict[str, Any]] = [
+        {"role": row["role"], "content": row["content"]}
+        for row in history
+        if row.get("role") in ("user", "assistant") and row.get("content")
+    ]
+    while filtered and filtered[0]["role"] != "user":
+        filtered.pop(0)
+
+    normalized: list[dict[str, Any]] = []
+    for msg in filtered:
+        if normalized and normalized[-1]["role"] == msg["role"]:
+            normalized[-1]["content"] = f"{normalized[-1]['content']}\n\n{msg['content']}"
+        else:
+            normalized.append(msg)
+    return normalized
+
+
 def _with_history_cache_breakpoint(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Attach a cache breakpoint to the previous turn so multi-turn history reads at 90% off."""
     if len(messages) < 2:
@@ -184,11 +209,7 @@ async def stream_coach_reply(
     unlocked_tools: set[str] = set()
 
     history = await db.list_chat_messages(session_id=session_id, limit=16)
-    messages: list[dict[str, Any]] = [
-        {"role": row["role"], "content": row["content"]}
-        for row in history
-        if row["role"] in ("user", "assistant") and row["content"]
-    ]
+    messages = _normalize_message_history(history)
 
     active_memory = memory_store or CoachMemoryStore(settings.coach_memory_path, db)
     memory_text = active_memory.read_text()
