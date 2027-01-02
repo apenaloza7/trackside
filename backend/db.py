@@ -381,10 +381,16 @@ class Database:
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Serialize write transactions on the shared SQLite connection."""
+        """Serialize write transactions on the shared SQLite connection.
+
+        All writes after init() must go through this method. The body must not call commit() or
+        rollback(), or open another transaction(): the lock is not reentrant.
+        """
         async with self._write_lock:
             conn = self.conn
             try:
+                # Keep BEGIN inside the try: aiosqlite still runs a queued BEGIN after its
+                # caller is cancelled, and the rollback queued behind it must close it.
                 await conn.execute("BEGIN IMMEDIATE")
                 yield conn
                 await conn.commit()
