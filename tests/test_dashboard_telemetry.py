@@ -18,6 +18,7 @@ from backend.config import Settings
 from backend.db import Database
 from backend.metrics import parse_race_predictions, parse_training_status
 from backend.routes.dashboard import router as dashboard_router
+from backend.sync import SyncService
 
 
 class DashboardTelemetryTests(unittest.IsolatedAsyncioTestCase):
@@ -256,6 +257,64 @@ class DashboardTelemetryTests(unittest.IsolatedAsyncioTestCase):
             page2_all = client.get("/api/activities?sport=all&offset=15&limit=15").json()
             self.assertEqual(len(page2_all["activities"]), 7)
             self.assertFalse(page2_all["has_more"])
+
+    async def test_sync_training_status_falls_back_to_yesterday_and_does_not_clobber(self) -> None:
+        today_iso = self.today.isoformat()
+        yesterday_iso = (self.today - timedelta(days=1)).isoformat()
+
+        class FakeMCP:
+            def __init__(self, responses: dict[str, dict[str, object]]) -> None:
+                self.connected = True
+                self.last_error = None
+                self.responses = responses
+                self.tools = {
+                    "get_training_status": SimpleNamespace(
+                        input_schema={"properties": {"date": {"type": "string"}}}
+                    ),
+                }
+
+            async def ensure_connected(self) -> bool:
+                return True
+
+            async def call_tool(self, name: str, args: dict[str, object]) -> object:
+                if name == "get_training_status":
+                    return self.responses.get(str(args.get("date")), {})
+                return {}
+
+        # Case 1: today is empty date shell (e.g. 2 AM), yesterday has valid VO2/status
+        mcp_fallback = FakeMCP(
+            {
+                today_iso: {"date": today_iso},
+                yesterday_iso: {
+                    "date": yesterday_iso,
+                    "vo2_max": 53.4,
+                    "training_status_feedback": "PRODUCTIVE_2",
+                    "acute_load": 380,
+                    "chronic_load": 350,
+                },
+            }
+        )
+        sync_svc = SyncService(self.app.state.settings, self.db, mcp_fallback)  # type: ignore[arg-type]
+        await sync_svc.run_sync(trigger="manual", activity_days=1, health_days=1)
+
+        metrics = await self.db.list_athlete_metrics()
+        self.assertIn("training_status", metrics)
+        parsed = parse_training_status(metrics["training_status"]["payload"])
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["vo2_max"], 53.4)
+        self.assertEqual(parsed["status"], "PRODUCTIVE")
+
+        # Case 2: subsequent sync where both today & yesterday are empty shells does NOT clobber cache
+        mcp_empty = FakeMCP({today_iso: {"date": today_iso}, yesterday_iso: {"date": yesterday_iso}})
+        sync_svc2 = SyncService(self.app.state.settings, self.db, mcp_empty)  # type: ignore[arg-type]
+        await sync_svc2.run_sync(trigger="manual", activity_days=1, health_days=1)
+
+        metrics_after = await self.db.list_athlete_metrics()
+        parsed_after = parse_training_status(metrics_after["training_status"]["payload"])
+        self.assertIsNotNone(parsed_after)
+        assert parsed_after is not None
+        self.assertEqual(parsed_after["vo2_max"], 53.4)
 
 
 if __name__ == "__main__":

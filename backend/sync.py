@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from backend.config import Settings
 from backend.db import Database, extract_morning_readiness
 from backend.mcp_client import GarminMCPClient
+from backend.metrics import parse_race_predictions, parse_training_status
 
 logger = logging.getLogger(__name__)
 
@@ -362,22 +363,42 @@ class SyncService:
         race_pred_tool = _find_tool(tools, ["get_race_predictions", "race_predictions"])
         training_status_tool = _find_tool(tools, ["get_training_status", "training_status"])
 
-        for metric_key, tname, pass_date in (
-            ("race_predictions", race_pred_tool, False),
-            ("training_status", training_status_tool, True),
+        for metric_key, tname, pass_date, validator in (
+            ("race_predictions", race_pred_tool, False, parse_race_predictions),
+            ("training_status", training_status_tool, True, parse_training_status),
         ):
             if not tname:
                 continue
             try:
                 schema = tools[tname].input_schema
-                args = _build_optional_date_args(schema, today.isoformat()) if pass_date else {}
-                # Some MCP wrappers require a date even for race_predictions
-                if not args and (schema.get("required") or []):
-                    args = _build_optional_date_args(schema, today.isoformat())
-                res = await self.mcp.call_tool(tname, args)
-                if _is_valid_metric_payload(res):
-                    await self.db.upsert_athlete_metric(metric_key, res)
-                    metrics_updated.append(metric_key)
+                candidate_dates = (
+                    [today.isoformat(), (today - timedelta(days=1)).isoformat()]
+                    if pass_date
+                    else [today.isoformat()]
+                )
+                saved = False
+                for idx, target_date in enumerate(candidate_dates):
+                    if pass_date:
+                        args = _build_optional_date_args(schema, target_date)
+                    elif idx == 0:
+                        args = (
+                            _build_optional_date_args(schema, target_date)
+                            if (schema.get("required") or [])
+                            else {}
+                        )
+                    else:
+                        break
+                    res = await self.mcp.call_tool(tname, args)
+                    if _is_valid_metric_payload(res) and validator(res) is not None:
+                        await self.db.upsert_athlete_metric(metric_key, res)
+                        metrics_updated.append(metric_key)
+                        saved = True
+                        break
+                if not saved:
+                    logger.debug(
+                        "Athlete metric %s returned no parsed fields; keeping prior cache",
+                        metric_key,
+                    )
             except Exception as exc:
                 logger.debug("Athlete metric %s fetch failed via %s: %s", metric_key, tname, exc)
 
