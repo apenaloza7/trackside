@@ -132,13 +132,29 @@ export function formatPaceSec(secPerMile: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export function parsePaceStr(raw: string): number | null {
+export interface ParsePaceOptions {
+  /** Allow bare integer minutes like "6" -> 6:00 (default: true). */
+  allowBareMinutes?: boolean;
+  /** Require two-digit seconds after ":" like "6:05" instead of "6:5" (default: false). */
+  requireTwoDigitSeconds?: boolean;
+}
+
+export function parsePaceStr(
+  raw: string,
+  options?: ParsePaceOptions
+): number | null {
+  const allowBareMinutes = options?.allowBareMinutes ?? true;
+  const requireTwoDigitSeconds = options?.requireTwoDigitSeconds ?? false;
   const clean = raw.trim().replace(/\s*\/?(mi|mile|km).*$/i, "");
   if (!clean) return null;
   const parts = clean.split(":");
   if (parts.length === 2) {
-    const mins = Number(parts[0]);
-    const secs = Number(parts[1]);
+    const minPart = parts[0].trim();
+    const secPart = parts[1].trim();
+    if (!/^\d+$/.test(minPart) || !/^\d+$/.test(secPart)) return null;
+    if (requireTwoDigitSeconds && secPart.length !== 2) return null;
+    const mins = Number(minPart);
+    const secs = Number(secPart);
     if (
       Number.isFinite(mins) &&
       Number.isFinite(secs) &&
@@ -151,9 +167,11 @@ export function parsePaceStr(raw: string): number | null {
     }
     return null;
   }
-  const justMin = Number(clean);
-  if (Number.isFinite(justMin) && justMin >= 3 && justMin <= 25) {
-    return Math.round(justMin * 60);
+  if (parts.length === 1 && allowBareMinutes) {
+    const justMin = Number(clean);
+    if (Number.isFinite(justMin) && justMin >= 3 && justMin <= 25) {
+      return Math.round(justMin * 60);
+    }
   }
   return null;
 }

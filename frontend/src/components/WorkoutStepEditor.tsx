@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, Repeat } from "lucide-react";
 import {
   applyRepeatCountEdit,
@@ -49,6 +49,7 @@ const TARGET_LABELS: Record<TargetKind, string> = {
 interface StepRowProps {
   step: NormalizedStep;
   editing: boolean;
+  syncVersion: number;
   nested?: boolean;
   onDurationChange: (
     stepId: string,
@@ -61,6 +62,7 @@ interface StepRowProps {
 function StepRow({
   step,
   editing,
+  syncVersion,
   nested = false,
   onDurationChange,
   onTargetChange,
@@ -100,15 +102,25 @@ function StepRow({
       : "220"
   );
 
-  // Sync local input buffers when external step changes (e.g., cancel edits)
+  const lastSyncedRef = useRef<{ stepId: string; syncVersion: number }>({
+    stepId: step.id,
+    syncVersion,
+  });
+
+  // Sync local input buffers only on step identity change or external/edit-session reset,
+  // never on echoes of the user's own onChange edits.
   useEffect(() => {
+    if (
+      lastSyncedRef.current.stepId === step.id &&
+      lastSyncedRef.current.syncVersion === syncVersion
+    ) {
+      return;
+    }
+    lastSyncedRef.current = { stepId: step.id, syncVersion };
     setUnit(step.preferredUnit);
     setDurInput(
       baseValueToUnitDisplay(step.durationKind, step.durationValue, step.preferredUnit)
     );
-  }, [step.durationKind, step.durationValue, step.preferredUnit]);
-
-  useEffect(() => {
     if (step.target.kind === "hr_range") {
       if (step.target.min != null) setHrMinInput(String(step.target.min));
       if (step.target.max != null) setHrMaxInput(String(step.target.max));
@@ -119,7 +131,7 @@ function StepRow({
       if (step.target.min != null) setPwrMinInput(String(step.target.min));
       if (step.target.max != null) setPwrMaxInput(String(step.target.max));
     }
-  }, [step.target.kind, step.target.min, step.target.max]);
+  }, [step, syncVersion]);
 
   const targetBadge = formatTargetBadge(step.target);
   const durationBadge = formatStepDuration(step.durationKind, step.durationValue);
@@ -202,9 +214,16 @@ function StepRow({
     }
   }
 
-  function commitPaceRange(rawFast: string, rawSlow: string) {
-    const fast = parsePaceStr(rawFast);
-    const slow = parsePaceStr(rawSlow);
+  function commitPaceRange(
+    rawFast: string,
+    rawSlow: string,
+    allowBareMinutes = false
+  ) {
+    const opts = allowBareMinutes
+      ? undefined
+      : { allowBareMinutes: false, requireTwoDigitSeconds: true };
+    const fast = parsePaceStr(rawFast, opts);
+    const slow = parsePaceStr(rawSlow, opts);
     if (fast == null || slow == null) return;
     onTargetChange(step.id, {
       kind: "pace_range",
@@ -372,11 +391,15 @@ function StepRow({
                       aria-label="Fast pace min/mi"
                       onChange={(e) => {
                         setPaceFastInput(e.target.value);
-                        commitPaceRange(e.target.value, paceSlowInput);
+                        commitPaceRange(e.target.value, paceSlowInput, false);
                       }}
                       onBlur={() => {
                         const parsed = parsePaceStr(paceFastInput);
-                        if (parsed != null) setPaceFastInput(formatPaceSec(parsed));
+                        if (parsed != null) {
+                          const formatted = formatPaceSec(parsed);
+                          setPaceFastInput(formatted);
+                          commitPaceRange(formatted, paceSlowInput, true);
+                        }
                       }}
                     />
                     <span className="range-dash">–</span>
@@ -389,11 +412,15 @@ function StepRow({
                       aria-label="Slow pace min/mi"
                       onChange={(e) => {
                         setPaceSlowInput(e.target.value);
-                        commitPaceRange(paceFastInput, e.target.value);
+                        commitPaceRange(paceFastInput, e.target.value, false);
                       }}
                       onBlur={() => {
                         const parsed = parsePaceStr(paceSlowInput);
-                        if (parsed != null) setPaceSlowInput(formatPaceSec(parsed));
+                        if (parsed != null) {
+                          const formatted = formatPaceSec(parsed);
+                          setPaceSlowInput(formatted);
+                          commitPaceRange(paceFastInput, formatted, true);
+                        }
                       }}
                     />
                     <span className="step-unit-fixed">/mi</span>
@@ -442,6 +469,7 @@ function StepRow({
 interface RepeatGroupBlockProps {
   group: NormalizedRepeatGroup;
   editing: boolean;
+  syncVersion: number;
   onRepeatChange: (groupId: string, reps: number) => void;
   onDurationChange: StepRowProps["onDurationChange"];
   onTargetChange: StepRowProps["onTargetChange"];
@@ -450,6 +478,7 @@ interface RepeatGroupBlockProps {
 function RepeatGroupBlock({
   group,
   editing,
+  syncVersion,
   onRepeatChange,
   onDurationChange,
   onTargetChange,
@@ -508,6 +537,7 @@ function RepeatGroupBlock({
             key={child.id}
             step={child}
             editing={editing}
+            syncVersion={syncVersion}
             nested
             onDurationChange={onDurationChange}
             onTargetChange={onTargetChange}
@@ -525,6 +555,39 @@ export function WorkoutStepEditor({
   hideSummaryBar = false,
   onChangePayload,
 }: WorkoutStepEditorProps) {
+  const emittedPayloadsRef = useRef<WeakSet<Record<string, unknown>>>(new WeakSet());
+  const lastEmittedJsonRef = useRef<string | null>(null);
+  const prevInputsRef = useRef({ toolName, payload, editing });
+  const [syncVersion, setSyncVersion] = useState(0);
+
+  useEffect(() => {
+    const prev = prevInputsRef.current;
+    prevInputsRef.current = { toolName, payload, editing };
+
+    const editingChanged = prev.editing !== editing;
+    const toolChanged = prev.toolName !== toolName;
+    const payloadChanged = prev.payload !== payload;
+
+    if (editingChanged || toolChanged) {
+      lastEmittedJsonRef.current = null;
+      setSyncVersion((v) => v + 1);
+      return;
+    }
+
+    if (payloadChanged) {
+      const isOwnRef = emittedPayloadsRef.current.has(payload);
+      const isOwnJson =
+        !isOwnRef &&
+        lastEmittedJsonRef.current !== null &&
+        JSON.stringify(payload) === lastEmittedJsonRef.current;
+
+      if (!isOwnRef && !isOwnJson) {
+        lastEmittedJsonRef.current = null;
+        setSyncVersion((v) => v + 1);
+      }
+    }
+  }, [toolName, payload, editing]);
+
   const parsed = parseWorkoutPayload(toolName, payload);
 
   if (parsed.blocks.length === 0) {
@@ -533,8 +596,14 @@ export function WorkoutStepEditor({
 
   const totalChips = formatSummaryTotals(parsed.summary);
 
+  function emitPayload(nextPayload: Record<string, unknown>) {
+    emittedPayloadsRef.current.add(nextPayload);
+    lastEmittedJsonRef.current = JSON.stringify(nextPayload);
+    onChangePayload(nextPayload);
+  }
+
   function handleRepeatChange(groupId: string, reps: number) {
-    onChangePayload(applyRepeatCountEdit(toolName, payload, groupId, reps));
+    emitPayload(applyRepeatCountEdit(toolName, payload, groupId, reps));
   }
 
   function handleDurationChange(
@@ -542,13 +611,13 @@ export function WorkoutStepEditor({
     durationKind: NormalizedStep["durationKind"],
     valueBase: number | null
   ) {
-    onChangePayload(
+    emitPayload(
       applyStepDurationEdit(toolName, payload, stepId, durationKind, valueBase)
     );
   }
 
   function handleTargetChange(stepId: string, target: NormalizedTarget) {
-    onChangePayload(applyStepTargetEdit(toolName, payload, stepId, target));
+    emitPayload(applyStepTargetEdit(toolName, payload, stepId, target));
   }
 
   return (
@@ -581,6 +650,7 @@ export function WorkoutStepEditor({
               key={block.id}
               group={block}
               editing={editing}
+              syncVersion={syncVersion}
               onRepeatChange={handleRepeatChange}
               onDurationChange={handleDurationChange}
               onTargetChange={handleTargetChange}
@@ -590,6 +660,7 @@ export function WorkoutStepEditor({
               key={block.id}
               step={block}
               editing={editing}
+              syncVersion={syncVersion}
               onDurationChange={handleDurationChange}
               onTargetChange={handleTargetChange}
             />
