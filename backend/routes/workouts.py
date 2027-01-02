@@ -7,6 +7,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from backend.agent.write_gate import (
+    WorkoutConflictError,
+    WorkoutInvalidStateError,
+    WorkoutNotFoundError,
     approve_and_push_workout,
     sync_workout_metadata_to_payload,
 )
@@ -14,6 +17,7 @@ from backend.agent.write_gate import (
 router = APIRouter(prefix="/api/workouts", tags=["workouts"])
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_EDITABLE_STATUSES = ("draft", "failed")
 
 
 class WorkoutEditRequest(BaseModel):
@@ -41,8 +45,11 @@ async def edit_workout(
     existing = await db.get_workout(workout_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Workout not found.")
-    if existing["status"] == "pushed":
-        raise HTTPException(status_code=400, detail="Pushed workouts cannot be edited.")
+    if existing["status"] not in _EDITABLE_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Workouts in status '{existing['status']}' cannot be edited.",
+        )
 
     fields_set = body.model_fields_set
     clean_name = body.name.strip() if isinstance(body.name, str) and body.name.strip() else None
@@ -69,6 +76,7 @@ async def edit_workout(
         name=clean_name,
         description=clean_desc,
         scheduled_date=clean_date,
+        clear_scheduled_date=clear_date,
     )
 
     updated = await db.update_workout(
@@ -76,17 +84,19 @@ async def edit_workout(
         name=clean_name,
         description=clean_desc,
         scheduled_date=clean_date,
+        clear_scheduled_date=clear_date,
         payload=synced_payload,
         error_message=existing.get("error_message"),
+        expected_statuses=_EDITABLE_STATUSES,
     )
-
-    if clear_date:
-        await db.conn.execute(
-            "UPDATE workouts SET scheduled_date = NULL WHERE id = ?",
-            (workout_id,),
+    if not updated:
+        current = await db.get_workout(workout_id)
+        if not current:
+            raise HTTPException(status_code=404, detail="Workout not found.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Workouts in status '{current['status']}' cannot be edited.",
         )
-        await db.conn.commit()
-        updated = await db.get_workout(workout_id)
 
     return {"workout": updated}
 
@@ -98,6 +108,12 @@ async def approve_workout(workout_id: str, request: Request) -> dict[str, Any]:
     try:
         updated = await approve_and_push_workout(db, mcp, workout_id)
         return {"workout": updated}
+    except WorkoutNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkoutConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except WorkoutInvalidStateError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -107,7 +123,25 @@ async def approve_workout(workout_id: str, request: Request) -> dict[str, Any]:
 @router.post("/{workout_id}/reject")
 async def reject_workout(workout_id: str, request: Request) -> dict[str, Any]:
     db = request.app.state.db
-    updated = await db.update_workout(workout_id, status="rejected")
-    if not updated:
+    existing = await db.get_workout(workout_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="Workout not found.")
+    if existing["status"] not in _EDITABLE_STATUSES:
+        raise HTTPException(
+            status_code=409 if existing["status"] in ("approved", "pushed") else 400,
+            detail=f"Workouts in status '{existing['status']}' cannot be rejected.",
+        )
+    updated = await db.update_workout(
+        workout_id,
+        status="rejected",
+        expected_statuses=_EDITABLE_STATUSES,
+    )
+    if not updated:
+        current = await db.get_workout(workout_id)
+        if not current:
+            raise HTTPException(status_code=404, detail="Workout not found.")
+        raise HTTPException(
+            status_code=409 if current["status"] in ("approved", "pushed") else 400,
+            detail=f"Workouts in status '{current['status']}' cannot be rejected.",
+        )
     return {"workout": updated}

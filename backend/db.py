@@ -840,6 +840,85 @@ class Database:
             out.append(d)
         return out
 
+    async def claim_workout_for_push(
+        self,
+        workout_id: str,
+        *,
+        payload: dict[str, Any],
+    ) -> bool:
+        """Atomically transition a draft/failed workout to approved before calling MCP."""
+        now = utc_now_iso()
+        cur = await self.conn.execute(
+            """
+            UPDATE workouts
+            SET status = 'approved',
+                payload_json = ?,
+                error_message = NULL,
+                updated_at = ?
+            WHERE id = ?
+              AND status IN ('draft', 'failed')
+            """,
+            (json.dumps(payload, default=str), now, workout_id),
+        )
+        await self.conn.commit()
+        return cur.rowcount == 1
+
+    async def recover_stale_approved_workouts(
+        self,
+        *,
+        stale_after_seconds: int | None = None,
+        reason: str = (
+            "Push interrupted before completion. "
+            "Verify on Garmin Connect before retrying."
+        ),
+    ) -> int:
+        """Reset orphaned 'approved' workouts back to 'failed' so they are not stuck at 409."""
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        if stale_after_seconds is None:
+            cur = await self.conn.execute(
+                """
+                UPDATE workouts
+                SET status = 'failed',
+                    error_message = ?,
+                    updated_at = ?
+                WHERE status = 'approved'
+                """,
+                (reason, now),
+            )
+            await self.conn.commit()
+            return cur.rowcount
+
+        cutoff = now_dt - timedelta(seconds=max(0, stale_after_seconds))
+        cur = await self.conn.execute(
+            "SELECT id, updated_at FROM workouts WHERE status = 'approved'"
+        )
+        rows = await cur.fetchall()
+        recovered = 0
+        for row in rows:
+            try:
+                updated_dt = datetime.fromisoformat(str(row["updated_at"]))
+                if updated_dt.tzinfo is None:
+                    updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                updated_dt = datetime.min.replace(tzinfo=timezone.utc)
+            if updated_dt <= cutoff:
+                upd = await self.conn.execute(
+                    """
+                    UPDATE workouts
+                    SET status = 'failed',
+                        error_message = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                      AND status = 'approved'
+                      AND updated_at = ?
+                    """,
+                    (reason, now, row["id"], row["updated_at"]),
+                )
+                recovered += upd.rowcount
+        await self.conn.commit()
+        return recovered
+
     async def update_workout(
         self,
         workout_id: str,
@@ -850,14 +929,39 @@ class Database:
         status: str | None = None,
         garmin_id: str | None = None,
         scheduled_date: str | None = None,
+        clear_scheduled_date: bool = False,
         error_message: str | None = None,
+        expected_statuses: tuple[str, ...] | None = None,
     ) -> dict[str, Any] | None:
         existing = await self.get_workout(workout_id)
         if not existing:
             return None
+        if expected_statuses is not None and existing["status"] not in expected_statuses:
+            return None
         now = utc_now_iso()
-        await self.conn.execute(
-            """
+        new_scheduled_date = (
+            None
+            if clear_scheduled_date
+            else (scheduled_date if scheduled_date is not None else existing["scheduled_date"])
+        )
+        params: list[Any] = [
+            name if name is not None else existing["name"],
+            description if description is not None else existing["description"],
+            json.dumps(payload if payload is not None else existing["payload"], default=str),
+            status if status is not None else existing["status"],
+            garmin_id if garmin_id is not None else existing["garmin_id"],
+            new_scheduled_date,
+            error_message,
+            now,
+            workout_id,
+        ]
+        where_clause = "WHERE id = ?"
+        if expected_statuses is not None:
+            placeholders = ", ".join("?" for _ in expected_statuses)
+            where_clause += f" AND status IN ({placeholders})"
+            params.extend(expected_statuses)
+        cur = await self.conn.execute(
+            f"""
             UPDATE workouts
             SET name = ?,
                 description = ?,
@@ -867,21 +971,13 @@ class Database:
                 scheduled_date = ?,
                 error_message = ?,
                 updated_at = ?
-            WHERE id = ?
+            {where_clause}
             """,
-            (
-                name if name is not None else existing["name"],
-                description if description is not None else existing["description"],
-                json.dumps(payload if payload is not None else existing["payload"], default=str),
-                status if status is not None else existing["status"],
-                garmin_id if garmin_id is not None else existing["garmin_id"],
-                scheduled_date if scheduled_date is not None else existing["scheduled_date"],
-                error_message,
-                now,
-                workout_id,
-            ),
+            params,
         )
         await self.conn.commit()
+        if cur.rowcount != 1:
+            return None
         return await self.get_workout(workout_id)
 
     # --- Chat Threads ---
