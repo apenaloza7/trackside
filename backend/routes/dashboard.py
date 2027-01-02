@@ -157,21 +157,23 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
     mcp = request.app.state.mcp
     sync_service = request.app.state.sync_service
 
-    activities = await db.list_activities(limit=25)
+    tz = ZoneInfo(settings.tz)
+    today = datetime.now(tz).date()
+    day_keys = [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+
+    recent_runs = await db.list_activities(limit=15, running_only=True)
+    week_runs = await db.list_activities_since(day_keys[0], limit=200, running_only=True)
     health_days = await db.list_daily_health(limit=14)
     latest_sync = await db.latest_sync_run()
     workouts = await db.list_workouts(limit=20)
     pending_drafts = [w for w in workouts if w["status"] == "draft"]
 
-    # Compute exact 7-calendar-day daily activity volume (today - 6 .. today)
-    tz = ZoneInfo(settings.tz)
-    today = datetime.now(tz).date()
-    day_keys = [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
+    # Compute exact 7-calendar-day daily running volume (today - 6 .. today)
     volume_by_day: dict[str, dict[str, Any]] = {
         d: {"date": d, "distance_m": 0.0, "duration_s": 0.0, "activity_count": 0}
         for d in day_keys
     }
-    for act in activities:
+    for act in week_runs:
         day_str = str(act["date"])[:10]
         if day_str in volume_by_day:
             volume_by_day[day_str]["distance_m"] += float(act.get("distance_m") or 0)
@@ -229,7 +231,7 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
             "distance_m": round(week_distance_m, 1),
             "duration_s": round(week_duration_s, 1),
         },
-        "activities": activities[:15],
+        "activities": recent_runs,
         "pending_workout_count": len(pending_drafts),
         "last_sync": latest_sync,
         "sync_running": sync_service.is_running,

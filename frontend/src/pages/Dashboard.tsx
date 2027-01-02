@@ -507,7 +507,7 @@ export function Dashboard({
           <span className="section-meta num">
             {formatMiles(data?.weekly_summary.distance_m)} across{" "}
             {data?.weekly_summary.activity_count ?? 0}{" "}
-            {(data?.weekly_summary.activity_count ?? 0) === 1 ? "session" : "sessions"}
+            {(data?.weekly_summary.activity_count ?? 0) === 1 ? "run" : "runs"}
           </span>
         </div>
 
@@ -516,7 +516,7 @@ export function Dashboard({
 
       <section className="section-block">
         <div className="section-header">
-          <h2>Recent sessions</h2>
+          <h2>Recent runs</h2>
           {activities.length > 0 && (
             <span className="section-meta num">{activities.length}</span>
           )}
@@ -524,9 +524,9 @@ export function Dashboard({
 
         {activities.length === 0 ? (
           <div className="empty-state">
-            <h3>No synced sessions yet</h3>
+            <h3>No synced runs yet</h3>
             <p>
-              Sync Garmin to fetch your last 14 days of activities and 7 days of
+              Sync Garmin to fetch your last 14 days of runs and 7 days of
               recovery metrics.
             </p>
             <button
