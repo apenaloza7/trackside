@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -227,138 +230,148 @@ class Database:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._conn: aiosqlite.Connection | None = None
+        self._write_lock = asyncio.Lock()
 
     async def init(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = await aiosqlite.connect(str(self.db_path))
-        self._conn.row_factory = aiosqlite.Row
-        await self._conn.executescript(SCHEMA_SQL)
-        # Lightweight additive migration for existing SQLite databases
-        cur = await self._conn.execute("PRAGMA table_info(chat_messages)")
-        cols = {row["name"] for row in await cur.fetchall()}
-        if "cost_usd" not in cols:
-            await self._conn.execute(
-                "ALTER TABLE chat_messages ADD COLUMN cost_usd REAL DEFAULT 0.0"
+        async with self._write_lock:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = await aiosqlite.connect(
+                str(self.db_path),
+                isolation_level=None,
             )
-        if "usage_json" not in cols:
-            await self._conn.execute(
-                "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT DEFAULT '{}'"
-            )
-
-        cur = await self._conn.execute("PRAGMA table_info(daily_health)")
-        health_cols = {row["name"] for row in await cur.fetchall()}
-        if "readiness_locked" not in health_cols:
-            await self._conn.execute(
-                "ALTER TABLE daily_health ADD COLUMN readiness_locked INTEGER NOT NULL DEFAULT 0"
-            )
-
-        # Idempotent backfill: lock existing daily_health rows to their AFTER_WAKEUP_RESET
-        # morning readiness score when present in raw_json.
-        cur = await self._conn.execute(
-            """
-            SELECT date, readiness_score, raw_json
-            FROM daily_health
-            WHERE readiness_locked = 0
-            """
-        )
-        for row in await cur.fetchall():
+            self._conn.row_factory = aiosqlite.Row
+            await self._conn.executescript(SCHEMA_SQL)
             try:
-                raw = json.loads(row["raw_json"] or "{}")
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(raw, dict):
-                continue
-            score, is_morning = extract_morning_readiness(raw.get("readiness"))
-            if is_morning and score is not None:
-                await self._conn.execute(
+                await self._conn.execute("BEGIN IMMEDIATE")
+                # Lightweight additive migration for existing SQLite databases
+                cur = await self._conn.execute("PRAGMA table_info(chat_messages)")
+                cols = {row["name"] for row in await cur.fetchall()}
+                if "cost_usd" not in cols:
+                    await self._conn.execute(
+                        "ALTER TABLE chat_messages ADD COLUMN cost_usd REAL DEFAULT 0.0"
+                    )
+                if "usage_json" not in cols:
+                    await self._conn.execute(
+                        "ALTER TABLE chat_messages ADD COLUMN usage_json TEXT DEFAULT '{}'"
+                    )
+
+                cur = await self._conn.execute("PRAGMA table_info(daily_health)")
+                health_cols = {row["name"] for row in await cur.fetchall()}
+                if "readiness_locked" not in health_cols:
+                    await self._conn.execute(
+                        "ALTER TABLE daily_health ADD COLUMN readiness_locked INTEGER NOT NULL DEFAULT 0"
+                    )
+
+                # Idempotent backfill: lock existing daily_health rows to their AFTER_WAKEUP_RESET
+                # morning readiness score when present in raw_json.
+                cur = await self._conn.execute(
                     """
-                    UPDATE daily_health
-                    SET readiness_score = ?, readiness_locked = 1
-                    WHERE date = ?
-                    """,
-                    (score, row["date"]),
-                )
-
-        # Backfill chat_threads for any existing chat_messages session IDs
-        cur = await self._conn.execute(
-            """
-            SELECT session_id, MIN(created_at) AS first_at, MAX(created_at) AS last_at
-            FROM chat_messages
-            WHERE session_id NOT IN (SELECT id FROM chat_threads)
-            GROUP BY session_id
-            """
-        )
-        orphan_sessions = await cur.fetchall()
-        now = utc_now_iso()
-        for row in orphan_sessions:
-            sid = row["session_id"]
-            title = "Daily Check-ins" if sid == "default" else f"Thread {sid[:8]}"
-            created_at = row["first_at"] or now
-            updated_at = row["last_at"] or created_at
-            await self._conn.execute(
-                """
-                INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
-                VALUES (?, ?, 0, ?, ?)
-                """,
-                (sid, title, created_at, updated_at),
-            )
-
-        # One-time idempotent backfill of append-only API spend log from existing chats
-        cur = await self._conn.execute("SELECT COUNT(*) FROM api_spend_log")
-        spend_row = await cur.fetchone()
-        spend_count = int(spend_row[0]) if spend_row else 0
-        if spend_count == 0:
-            cur = await self._conn.execute(
-                """
-                SELECT session_id, model_used, cost_usd, usage_json, created_at
-                FROM chat_messages
-                WHERE cost_usd > 0
-                ORDER BY id ASC
-                """
-            )
-            prior_rows = await cur.fetchall()
-            for row in prior_rows:
-                try:
-                    usage = json.loads(row["usage_json"] or "{}")
-                    if not isinstance(usage, dict):
-                        usage = {}
-                except json.JSONDecodeError:
-                    usage = {}
-                await self._conn.execute(
+                    SELECT date, readiness_score, raw_json
+                    FROM daily_health
+                    WHERE readiness_locked = 0
                     """
-                    INSERT INTO api_spend_log (
-                        session_id, model_used, cost_usd,
-                        input_tokens, output_tokens,
-                        cache_read_tokens, cache_creation_tokens,
-                        created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        row["session_id"] or "default",
-                        row["model_used"],
-                        round(float(row["cost_usd"] or 0.0), 6),
-                        int(usage.get("input_tokens") or 0),
-                        int(usage.get("output_tokens") or 0),
-                        int(
-                            usage.get("cache_read_input_tokens")
-                            or usage.get("cache_read_tokens")
-                            or 0
-                        ),
-                        int(
-                            usage.get("cache_creation_input_tokens")
-                            or usage.get("cache_creation_tokens")
-                            or 0
-                        ),
-                        row["created_at"],
-                    ),
                 )
+                for row in await cur.fetchall():
+                    try:
+                        raw = json.loads(row["raw_json"] or "{}")
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(raw, dict):
+                        continue
+                    score, is_morning = extract_morning_readiness(raw.get("readiness"))
+                    if is_morning and score is not None:
+                        await self._conn.execute(
+                            """
+                            UPDATE daily_health
+                            SET readiness_score = ?, readiness_locked = 1
+                            WHERE date = ?
+                            """,
+                            (score, row["date"]),
+                        )
 
-        await self._conn.commit()
+                # Backfill chat_threads for any existing chat_messages session IDs
+                cur = await self._conn.execute(
+                    """
+                    SELECT session_id, MIN(created_at) AS first_at, MAX(created_at) AS last_at
+                    FROM chat_messages
+                    WHERE session_id NOT IN (SELECT id FROM chat_threads)
+                    GROUP BY session_id
+                    """
+                )
+                orphan_sessions = await cur.fetchall()
+                now = utc_now_iso()
+                for row in orphan_sessions:
+                    sid = row["session_id"]
+                    title = "Daily Check-ins" if sid == "default" else f"Thread {sid[:8]}"
+                    created_at = row["first_at"] or now
+                    updated_at = row["last_at"] or created_at
+                    await self._conn.execute(
+                        """
+                        INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+                        VALUES (?, ?, 0, ?, ?)
+                        """,
+                        (sid, title, created_at, updated_at),
+                    )
+
+                # One-time idempotent backfill of append-only API spend log from existing chats
+                cur = await self._conn.execute("SELECT COUNT(*) FROM api_spend_log")
+                spend_row = await cur.fetchone()
+                spend_count = int(spend_row[0]) if spend_row else 0
+                if spend_count == 0:
+                    cur = await self._conn.execute(
+                        """
+                        SELECT session_id, model_used, cost_usd, usage_json, created_at
+                        FROM chat_messages
+                        WHERE cost_usd > 0
+                        ORDER BY id ASC
+                        """
+                    )
+                    prior_rows = await cur.fetchall()
+                    for row in prior_rows:
+                        try:
+                            usage = json.loads(row["usage_json"] or "{}")
+                            if not isinstance(usage, dict):
+                                usage = {}
+                        except json.JSONDecodeError:
+                            usage = {}
+                        await self._conn.execute(
+                            """
+                            INSERT INTO api_spend_log (
+                                session_id, model_used, cost_usd,
+                                input_tokens, output_tokens,
+                                cache_read_tokens, cache_creation_tokens,
+                                created_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                row["session_id"] or "default",
+                                row["model_used"],
+                                round(float(row["cost_usd"] or 0.0), 6),
+                                int(usage.get("input_tokens") or 0),
+                                int(usage.get("output_tokens") or 0),
+                                int(
+                                    usage.get("cache_read_input_tokens")
+                                    or usage.get("cache_read_tokens")
+                                    or 0
+                                ),
+                                int(
+                                    usage.get("cache_creation_input_tokens")
+                                    or usage.get("cache_creation_tokens")
+                                    or 0
+                                ),
+                                row["created_at"],
+                            ),
+                        )
+                await self._conn.commit()
+            except BaseException:
+                await self._conn.rollback()
+                raise
 
     async def close(self) -> None:
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        async with self._write_lock:
+            if self._conn is not None:
+                await self._conn.close()
+                self._conn = None
 
     @property
     def conn(self) -> aiosqlite.Connection:
@@ -366,51 +379,70 @@ class Database:
             raise RuntimeError("Database has not been initialized.")
         return self._conn
 
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Serialize write transactions on the shared SQLite connection.
+
+        All writes after init() must go through this method. The body must not call commit() or
+        rollback(), or open another transaction(): the lock is not reentrant.
+        """
+        async with self._write_lock:
+            conn = self.conn
+            try:
+                # Keep BEGIN inside the try: aiosqlite still runs a queued BEGIN after its
+                # caller is cancelled, and the rollback queued behind it must close it.
+                await conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                await conn.commit()
+            except BaseException:
+                await conn.rollback()
+                raise
+
     # --- Activities ---
 
     async def upsert_activity(self, item: dict[str, Any]) -> bool:
         now = utc_now_iso()
-        cur = await self.conn.execute(
-            "SELECT 1 FROM activities WHERE activity_id = ?",
-            (item["activity_id"],),
-        )
-        existed = (await cur.fetchone()) is not None
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM activities WHERE activity_id = ?",
+                (item["activity_id"],),
+            )
+            existed = (await cur.fetchone()) is not None
 
-        await self.conn.execute(
-            """
-            INSERT INTO activities (
-                activity_id, date, name, sport_type, distance_m, duration_s,
-                avg_hr, max_hr, calories, elevation_m, raw_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(activity_id) DO UPDATE SET
-                date = excluded.date,
-                name = excluded.name,
-                sport_type = excluded.sport_type,
-                distance_m = excluded.distance_m,
-                duration_s = excluded.duration_s,
-                avg_hr = excluded.avg_hr,
-                max_hr = excluded.max_hr,
-                calories = excluded.calories,
-                elevation_m = excluded.elevation_m,
-                raw_json = excluded.raw_json,
-                updated_at = excluded.updated_at
-            """,
-            (
-                item["activity_id"],
-                item["date"],
-                item["name"],
-                item["sport_type"],
-                item.get("distance_m") or 0.0,
-                item.get("duration_s") or 0.0,
-                item.get("avg_hr"),
-                item.get("max_hr"),
-                item.get("calories"),
-                item.get("elevation_m"),
-                json.dumps(item.get("raw", {}), default=str),
-                now,
-            ),
-        )
-        await self.conn.commit()
+            await conn.execute(
+                """
+                INSERT INTO activities (
+                    activity_id, date, name, sport_type, distance_m, duration_s,
+                    avg_hr, max_hr, calories, elevation_m, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(activity_id) DO UPDATE SET
+                    date = excluded.date,
+                    name = excluded.name,
+                    sport_type = excluded.sport_type,
+                    distance_m = excluded.distance_m,
+                    duration_s = excluded.duration_s,
+                    avg_hr = excluded.avg_hr,
+                    max_hr = excluded.max_hr,
+                    calories = excluded.calories,
+                    elevation_m = excluded.elevation_m,
+                    raw_json = excluded.raw_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    item["activity_id"],
+                    item["date"],
+                    item["name"],
+                    item["sport_type"],
+                    item.get("distance_m") or 0.0,
+                    item.get("duration_s") or 0.0,
+                    item.get("avg_hr"),
+                    item.get("max_hr"),
+                    item.get("calories"),
+                    item.get("elevation_m"),
+                    json.dumps(item.get("raw", {}), default=str),
+                    now,
+                ),
+            )
         return not existed
 
     async def list_activities(
@@ -512,31 +544,31 @@ class Database:
         source: str = "garmin_mcp",
     ) -> dict[str, Any]:
         now = utc_now_iso()
-        await self.conn.execute(
-            """
-            INSERT INTO activity_details (
-                activity_id, summary_json, splits_json, hr_zones_json,
-                raw_json, source, fetched_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(activity_id) DO UPDATE SET
-                summary_json = excluded.summary_json,
-                splits_json = excluded.splits_json,
-                hr_zones_json = excluded.hr_zones_json,
-                raw_json = excluded.raw_json,
-                source = excluded.source,
-                fetched_at = excluded.fetched_at
-            """,
-            (
-                activity_id,
-                json.dumps(summary, default=str),
-                json.dumps(splits, default=str),
-                json.dumps(hr_zones, default=str),
-                json.dumps(raw, default=str),
-                source,
-                now,
-            ),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO activity_details (
+                    activity_id, summary_json, splits_json, hr_zones_json,
+                    raw_json, source, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(activity_id) DO UPDATE SET
+                    summary_json = excluded.summary_json,
+                    splits_json = excluded.splits_json,
+                    hr_zones_json = excluded.hr_zones_json,
+                    raw_json = excluded.raw_json,
+                    source = excluded.source,
+                    fetched_at = excluded.fetched_at
+                """,
+                (
+                    activity_id,
+                    json.dumps(summary, default=str),
+                    json.dumps(splits, default=str),
+                    json.dumps(hr_zones, default=str),
+                    json.dumps(raw, default=str),
+                    source,
+                    now,
+                ),
+            )
         return {
             "activity_id": activity_id,
             "summary": summary,
@@ -553,53 +585,53 @@ class Database:
         now = utc_now_iso()
         readiness_score = item.get("readiness_score")
         readiness_locked = 1 if (item.get("readiness_locked") and readiness_score is not None) else 0
-        await self.conn.execute(
-            """
-            INSERT INTO daily_health (
-                date, sleep_score, sleep_seconds, hrv, hrv_status,
-                body_battery, readiness_score, readiness_locked,
-                resting_hr, steps, raw_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(date) DO UPDATE SET
-                sleep_score = COALESCE(excluded.sleep_score, daily_health.sleep_score),
-                sleep_seconds = COALESCE(excluded.sleep_seconds, daily_health.sleep_seconds),
-                hrv = COALESCE(excluded.hrv, daily_health.hrv),
-                hrv_status = COALESCE(excluded.hrv_status, daily_health.hrv_status),
-                body_battery = COALESCE(excluded.body_battery, daily_health.body_battery),
-                readiness_score = CASE
-                    WHEN daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL
-                        THEN daily_health.readiness_score
-                    WHEN excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL
-                        THEN excluded.readiness_score
-                    ELSE COALESCE(daily_health.readiness_score, excluded.readiness_score)
-                END,
-                readiness_locked = CASE
-                    WHEN (daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL)
-                         OR (excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL)
-                        THEN 1
-                    ELSE 0
-                END,
-                resting_hr = COALESCE(excluded.resting_hr, daily_health.resting_hr),
-                steps = COALESCE(excluded.steps, daily_health.steps),
-                raw_json = excluded.raw_json,
-                updated_at = excluded.updated_at
-            """,
-            (
-                item["date"],
-                item.get("sleep_score"),
-                item.get("sleep_seconds"),
-                item.get("hrv"),
-                item.get("hrv_status"),
-                item.get("body_battery"),
-                readiness_score,
-                readiness_locked,
-                item.get("resting_hr"),
-                item.get("steps"),
-                json.dumps(item.get("raw", {}), default=str),
-                now,
-            ),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO daily_health (
+                    date, sleep_score, sleep_seconds, hrv, hrv_status,
+                    body_battery, readiness_score, readiness_locked,
+                    resting_hr, steps, raw_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    sleep_score = COALESCE(excluded.sleep_score, daily_health.sleep_score),
+                    sleep_seconds = COALESCE(excluded.sleep_seconds, daily_health.sleep_seconds),
+                    hrv = COALESCE(excluded.hrv, daily_health.hrv),
+                    hrv_status = COALESCE(excluded.hrv_status, daily_health.hrv_status),
+                    body_battery = COALESCE(excluded.body_battery, daily_health.body_battery),
+                    readiness_score = CASE
+                        WHEN daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL
+                            THEN daily_health.readiness_score
+                        WHEN excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL
+                            THEN excluded.readiness_score
+                        ELSE COALESCE(daily_health.readiness_score, excluded.readiness_score)
+                    END,
+                    readiness_locked = CASE
+                        WHEN (daily_health.readiness_locked = 1 AND daily_health.readiness_score IS NOT NULL)
+                             OR (excluded.readiness_locked = 1 AND excluded.readiness_score IS NOT NULL)
+                            THEN 1
+                        ELSE 0
+                    END,
+                    resting_hr = COALESCE(excluded.resting_hr, daily_health.resting_hr),
+                    steps = COALESCE(excluded.steps, daily_health.steps),
+                    raw_json = excluded.raw_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    item["date"],
+                    item.get("sleep_score"),
+                    item.get("sleep_seconds"),
+                    item.get("hrv"),
+                    item.get("hrv_status"),
+                    item.get("body_battery"),
+                    readiness_score,
+                    readiness_locked,
+                    item.get("resting_hr"),
+                    item.get("steps"),
+                    json.dumps(item.get("raw", {}), default=str),
+                    now,
+                ),
+            )
 
     async def list_daily_health(self, limit: int = 14) -> list[dict[str, Any]]:
         cur = await self.conn.execute(
@@ -638,17 +670,17 @@ class Database:
 
     async def upsert_athlete_metric(self, metric_key: str, payload: Any) -> None:
         now = utc_now_iso()
-        await self.conn.execute(
-            """
-            INSERT INTO athlete_metrics (metric_key, payload_json, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(metric_key) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                updated_at = excluded.updated_at
-            """,
-            (metric_key, json.dumps(payload, default=str), now),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO athlete_metrics (metric_key, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(metric_key) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (metric_key, json.dumps(payload, default=str), now),
+            )
 
     async def list_athlete_metrics(self) -> dict[str, dict[str, Any]]:
         cur = await self.conn.execute(
@@ -678,31 +710,32 @@ class Database:
         keep_limit: int = 25,
     ) -> dict[str, Any]:
         now = utc_now_iso()
-        cur = await self.conn.execute(
-            """
-            INSERT INTO coach_memory_revisions (source, section, reason, content, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (source, section, reason.strip()[:200], content, now),
-        )
-        rev_id = cur.lastrowid
-        await self.conn.execute(
-            """
-            DELETE FROM coach_memory_revisions
-            WHERE id NOT IN (
-                SELECT id FROM coach_memory_revisions
-                ORDER BY id DESC
-                LIMIT ?
+        clean_reason = reason.strip()[:200]
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO coach_memory_revisions (source, section, reason, content, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (source, section, clean_reason, content, now),
             )
-            """,
-            (max(5, keep_limit),),
-        )
-        await self.conn.commit()
+            rev_id = cur.lastrowid
+            await conn.execute(
+                """
+                DELETE FROM coach_memory_revisions
+                WHERE id NOT IN (
+                    SELECT id FROM coach_memory_revisions
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                """,
+                (max(5, keep_limit),),
+            )
         return {
             "id": rev_id,
             "source": source,
             "section": section,
-            "reason": reason.strip()[:200],
+            "reason": clean_reason,
             "content": content,
             "created_at": now,
         }
@@ -741,16 +774,17 @@ class Database:
         details: str = "",
     ) -> dict[str, Any]:
         ran_at = utc_now_iso()
-        cur = await self.conn.execute(
-            """
-            INSERT INTO sync_runs (trigger, status, items_added, details, ran_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (trigger, status, items_added, details, ran_at),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO sync_runs (trigger, status, items_added, details, ran_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (trigger, status, items_added, details, ran_at),
+            )
+            run_id = cur.lastrowid
         return {
-            "id": cur.lastrowid,
+            "id": run_id,
             "trigger": trigger,
             "status": status,
             "items_added": items_added,
@@ -785,6 +819,22 @@ class Database:
 
     # --- Workouts ---
 
+    async def _get_workout_unlocked(
+        self,
+        conn: aiosqlite.Connection,
+        workout_id: str,
+    ) -> dict[str, Any] | None:
+        cur = await conn.execute(
+            "SELECT * FROM workouts WHERE id = ?",
+            (workout_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["payload"] = json.loads(d.pop("payload_json") or "{}")
+        return d
+
     async def create_workout_draft(
         self,
         name: str,
@@ -795,38 +845,29 @@ class Database:
     ) -> dict[str, Any]:
         workout_id = f"wk_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
-        await self.conn.execute(
-            """
-            INSERT INTO workouts (
-                id, name, description, tool_name, payload_json, status,
-                garmin_id, scheduled_date, error_message, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'draft', NULL, ?, NULL, ?, ?)
-            """,
-            (
-                workout_id,
-                name,
-                description,
-                tool_name,
-                json.dumps(payload, default=str),
-                scheduled_date,
-                now,
-                now,
-            ),
-        )
-        await self.conn.commit()
-        return await self.get_workout(workout_id)  # type: ignore[return-value]
+        async with self.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO workouts (
+                    id, name, description, tool_name, payload_json, status,
+                    garmin_id, scheduled_date, error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'draft', NULL, ?, NULL, ?, ?)
+                """,
+                (
+                    workout_id,
+                    name,
+                    description,
+                    tool_name,
+                    json.dumps(payload, default=str),
+                    scheduled_date,
+                    now,
+                    now,
+                ),
+            )
+            return await self._get_workout_unlocked(conn, workout_id)  # type: ignore[return-value]
 
     async def get_workout(self, workout_id: str) -> dict[str, Any] | None:
-        cur = await self.conn.execute(
-            "SELECT * FROM workouts WHERE id = ?",
-            (workout_id,),
-        )
-        row = await cur.fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["payload"] = json.loads(d.pop("payload_json") or "{}")
-        return d
+        return await self._get_workout_unlocked(self.conn, workout_id)
 
     async def list_workouts(self, limit: int = 50) -> list[dict[str, Any]]:
         cur = await self.conn.execute(
@@ -848,19 +889,19 @@ class Database:
     ) -> bool:
         """Atomically transition a draft/failed workout to approved before calling MCP."""
         now = utc_now_iso()
-        cur = await self.conn.execute(
-            """
-            UPDATE workouts
-            SET status = 'approved',
-                payload_json = ?,
-                error_message = NULL,
-                updated_at = ?
-            WHERE id = ?
-              AND status IN ('draft', 'failed')
-            """,
-            (json.dumps(payload, default=str), now, workout_id),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE workouts
+                SET status = 'approved',
+                    payload_json = ?,
+                    error_message = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                  AND status IN ('draft', 'failed')
+                """,
+                (json.dumps(payload, default=str), now, workout_id),
+            )
         return cur.rowcount == 1
 
     async def recover_stale_approved_workouts(
@@ -876,47 +917,47 @@ class Database:
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         if stale_after_seconds is None:
-            cur = await self.conn.execute(
-                """
-                UPDATE workouts
-                SET status = 'failed',
-                    error_message = ?,
-                    updated_at = ?
-                WHERE status = 'approved'
-                """,
-                (reason, now),
-            )
-            await self.conn.commit()
-            return cur.rowcount
-
-        cutoff = now_dt - timedelta(seconds=max(0, stale_after_seconds))
-        cur = await self.conn.execute(
-            "SELECT id, updated_at FROM workouts WHERE status = 'approved'"
-        )
-        rows = await cur.fetchall()
-        recovered = 0
-        for row in rows:
-            try:
-                updated_dt = datetime.fromisoformat(str(row["updated_at"]))
-                if updated_dt.tzinfo is None:
-                    updated_dt = updated_dt.replace(tzinfo=timezone.utc)
-            except ValueError:
-                updated_dt = datetime.min.replace(tzinfo=timezone.utc)
-            if updated_dt <= cutoff:
-                upd = await self.conn.execute(
+            async with self.transaction() as conn:
+                cur = await conn.execute(
                     """
                     UPDATE workouts
                     SET status = 'failed',
                         error_message = ?,
                         updated_at = ?
-                    WHERE id = ?
-                      AND status = 'approved'
-                      AND updated_at = ?
+                    WHERE status = 'approved'
                     """,
-                    (reason, now, row["id"], row["updated_at"]),
+                    (reason, now),
                 )
-                recovered += upd.rowcount
-        await self.conn.commit()
+            return cur.rowcount
+
+        cutoff = now_dt - timedelta(seconds=max(0, stale_after_seconds))
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT id, updated_at FROM workouts WHERE status = 'approved'"
+            )
+            rows = await cur.fetchall()
+            recovered = 0
+            for row in rows:
+                try:
+                    updated_dt = datetime.fromisoformat(str(row["updated_at"]))
+                    if updated_dt.tzinfo is None:
+                        updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    updated_dt = datetime.min.replace(tzinfo=timezone.utc)
+                if updated_dt <= cutoff:
+                    upd = await conn.execute(
+                        """
+                        UPDATE workouts
+                        SET status = 'failed',
+                            error_message = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                          AND status = 'approved'
+                          AND updated_at = ?
+                        """,
+                        (reason, now, row["id"], row["updated_at"]),
+                    )
+                    recovered += upd.rowcount
         return recovered
 
     async def update_workout(
@@ -933,52 +974,52 @@ class Database:
         error_message: str | None = None,
         expected_statuses: tuple[str, ...] | None = None,
     ) -> dict[str, Any] | None:
-        existing = await self.get_workout(workout_id)
-        if not existing:
-            return None
-        if expected_statuses is not None and existing["status"] not in expected_statuses:
-            return None
-        now = utc_now_iso()
-        new_scheduled_date = (
-            None
-            if clear_scheduled_date
-            else (scheduled_date if scheduled_date is not None else existing["scheduled_date"])
-        )
-        params: list[Any] = [
-            name if name is not None else existing["name"],
-            description if description is not None else existing["description"],
-            json.dumps(payload if payload is not None else existing["payload"], default=str),
-            status if status is not None else existing["status"],
-            garmin_id if garmin_id is not None else existing["garmin_id"],
-            new_scheduled_date,
-            error_message,
-            now,
-            workout_id,
-        ]
-        where_clause = "WHERE id = ?"
-        if expected_statuses is not None:
-            placeholders = ", ".join("?" for _ in expected_statuses)
-            where_clause += f" AND status IN ({placeholders})"
-            params.extend(expected_statuses)
-        cur = await self.conn.execute(
-            f"""
-            UPDATE workouts
-            SET name = ?,
-                description = ?,
-                payload_json = ?,
-                status = ?,
-                garmin_id = ?,
-                scheduled_date = ?,
-                error_message = ?,
-                updated_at = ?
-            {where_clause}
-            """,
-            params,
-        )
-        await self.conn.commit()
-        if cur.rowcount != 1:
-            return None
-        return await self.get_workout(workout_id)
+        async with self.transaction() as conn:
+            existing = await self._get_workout_unlocked(conn, workout_id)
+            if not existing:
+                return None
+            if expected_statuses is not None and existing["status"] not in expected_statuses:
+                return None
+            now = utc_now_iso()
+            new_scheduled_date = (
+                None
+                if clear_scheduled_date
+                else (scheduled_date if scheduled_date is not None else existing["scheduled_date"])
+            )
+            params: list[Any] = [
+                name if name is not None else existing["name"],
+                description if description is not None else existing["description"],
+                json.dumps(payload if payload is not None else existing["payload"], default=str),
+                status if status is not None else existing["status"],
+                garmin_id if garmin_id is not None else existing["garmin_id"],
+                new_scheduled_date,
+                error_message,
+                now,
+                workout_id,
+            ]
+            where_clause = "WHERE id = ?"
+            if expected_statuses is not None:
+                placeholders = ", ".join("?" for _ in expected_statuses)
+                where_clause += f" AND status IN ({placeholders})"
+                params.extend(expected_statuses)
+            cur = await conn.execute(
+                f"""
+                UPDATE workouts
+                SET name = ?,
+                    description = ?,
+                    payload_json = ?,
+                    status = ?,
+                    garmin_id = ?,
+                    scheduled_date = ?,
+                    error_message = ?,
+                    updated_at = ?
+                {where_clause}
+                """,
+                params,
+            )
+            if cur.rowcount != 1:
+                return None
+            return await self._get_workout_unlocked(conn, workout_id)
 
     # --- Chat Threads ---
 
@@ -998,8 +1039,12 @@ class Database:
             d["last_message_preview"] = None
         return d
 
-    async def get_chat_thread(self, thread_id: str) -> dict[str, Any] | None:
-        cur = await self.conn.execute(
+    async def _get_chat_thread_unlocked(
+        self,
+        conn: aiosqlite.Connection,
+        thread_id: str,
+    ) -> dict[str, Any] | None:
+        cur = await conn.execute(
             """
             SELECT
                 t.id,
@@ -1027,44 +1072,81 @@ class Database:
         row = await cur.fetchone()
         return self._format_thread_row(row) if row else None
 
+    async def _create_chat_thread_unlocked(
+        self,
+        conn: aiosqlite.Connection,
+        title: str,
+        *,
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_title = title.strip() or "New Thread"
+        tid = thread_id or f"th_{uuid.uuid4().hex[:10]}"
+        now = utc_now_iso()
+        await conn.execute(
+            """
+            INSERT INTO chat_threads (id, title, archived, created_at, updated_at)
+            VALUES (?, ?, 0, ?, ?)
+            """,
+            (tid, clean_title, now, now),
+        )
+        return await self._get_chat_thread_unlocked(conn, tid)  # type: ignore[return-value]
+
+    async def get_chat_thread(self, thread_id: str) -> dict[str, Any] | None:
+        return await self._get_chat_thread_unlocked(self.conn, thread_id)
+
     async def ensure_chat_thread(
         self,
         thread_id: str = "default",
         title: str | None = None,
     ) -> dict[str, Any]:
-        existing = await self.get_chat_thread(thread_id)
-        if existing is not None:
-            return existing
-        now = utc_now_iso()
-        resolved_title = (
-            title.strip()
-            if title and title.strip()
-            else ("Daily Check-ins" if thread_id == "default" else f"Thread {thread_id[:8]}")
-        )
-        await self.conn.execute(
-            """
-            INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
-            VALUES (?, ?, 0, ?, ?)
-            """,
-            (thread_id, resolved_title, now, now),
-        )
-        await self.conn.commit()
-        return await self.get_chat_thread(thread_id)  # type: ignore[return-value]
+        async with self.transaction() as conn:
+            existing = await self._get_chat_thread_unlocked(conn, thread_id)
+            if existing is not None:
+                return existing
+            now = utc_now_iso()
+            resolved_title = (
+                title.strip()
+                if title and title.strip()
+                else ("Daily Check-ins" if thread_id == "default" else f"Thread {thread_id[:8]}")
+            )
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+                VALUES (?, ?, 0, ?, ?)
+                """,
+                (thread_id, resolved_title, now, now),
+            )
+            return await self._get_chat_thread_unlocked(conn, thread_id)  # type: ignore[return-value]
 
-    async def ensure_active_chat_thread(self) -> dict[str, Any]:
-        cur = await self.conn.execute(
+    async def _get_active_chat_thread_unlocked(
+        self,
+        conn: aiosqlite.Connection,
+    ) -> dict[str, Any] | None:
+        cur = await conn.execute(
             "SELECT id FROM chat_threads WHERE archived = 0 ORDER BY updated_at DESC LIMIT 1"
         )
         row = await cur.fetchone()
-        if row is not None:
-            return await self.get_chat_thread(row["id"])  # type: ignore[return-value]
+        return await self._get_chat_thread_unlocked(conn, row["id"]) if row else None
 
-        cur_def = await self.conn.execute(
-            "SELECT 1 FROM chat_threads WHERE id = 'default'"
-        )
-        has_default = (await cur_def.fetchone()) is not None
-        new_id = f"th_{uuid.uuid4().hex[:10]}" if has_default else "default"
-        return await self.create_chat_thread("Daily Check-ins", thread_id=new_id)
+    async def ensure_active_chat_thread(self) -> dict[str, Any]:
+        # Listing threads calls this, so only take the write lock when a thread is missing.
+        active = await self._get_active_chat_thread_unlocked(self.conn)
+        if active is not None:
+            return active
+
+        async with self.transaction() as conn:
+            active = await self._get_active_chat_thread_unlocked(conn)
+            if active is not None:
+                return active
+
+            cur_def = await conn.execute(
+                "SELECT 1 FROM chat_threads WHERE id = 'default'"
+            )
+            has_default = (await cur_def.fetchone()) is not None
+            new_id = f"th_{uuid.uuid4().hex[:10]}" if has_default else "default"
+            return await self._create_chat_thread_unlocked(
+                conn, "Daily Check-ins", thread_id=new_id
+            )
 
     async def list_chat_threads(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
         await self.ensure_active_chat_thread()
@@ -1102,18 +1184,10 @@ class Database:
         *,
         thread_id: str | None = None,
     ) -> dict[str, Any]:
-        clean_title = title.strip() or "New Thread"
-        tid = thread_id or f"th_{uuid.uuid4().hex[:10]}"
-        now = utc_now_iso()
-        await self.conn.execute(
-            """
-            INSERT INTO chat_threads (id, title, archived, created_at, updated_at)
-            VALUES (?, ?, 0, ?, ?)
-            """,
-            (tid, clean_title, now, now),
-        )
-        await self.conn.commit()
-        return await self.get_chat_thread(tid)  # type: ignore[return-value]
+        async with self.transaction() as conn:
+            return await self._create_chat_thread_unlocked(
+                conn, title, thread_id=thread_id
+            )
 
     async def update_chat_thread(
         self,
@@ -1122,39 +1196,39 @@ class Database:
         title: str | None = None,
         archived: bool | None = None,
     ) -> dict[str, Any] | None:
-        existing = await self.get_chat_thread(thread_id)
-        if existing is None:
-            return None
-        new_title = title.strip() if title is not None else existing["title"]
-        new_archived = int(bool(archived)) if archived is not None else int(existing["archived"])
-        now = utc_now_iso()
-        await self.conn.execute(
-            """
-            UPDATE chat_threads
-            SET title = ?, archived = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (new_title, new_archived, now, thread_id),
-        )
-        await self.conn.commit()
-        return await self.get_chat_thread(thread_id)
+        async with self.transaction() as conn:
+            existing = await self._get_chat_thread_unlocked(conn, thread_id)
+            if existing is None:
+                return None
+            new_title = title.strip() if title is not None else existing["title"]
+            new_archived = int(bool(archived)) if archived is not None else int(existing["archived"])
+            now = utc_now_iso()
+            await conn.execute(
+                """
+                UPDATE chat_threads
+                SET title = ?, archived = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_title, new_archived, now, thread_id),
+            )
+            return await self._get_chat_thread_unlocked(conn, thread_id)
 
     async def delete_chat_thread(self, thread_id: str) -> bool:
-        cur = await self.conn.execute(
-            "SELECT 1 FROM chat_threads WHERE id = ?",
-            (thread_id,),
-        )
-        if (await cur.fetchone()) is None:
-            return False
-        await self.conn.execute(
-            "DELETE FROM chat_messages WHERE session_id = ?",
-            (thread_id,),
-        )
-        await self.conn.execute(
-            "DELETE FROM chat_threads WHERE id = ?",
-            (thread_id,),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM chat_threads WHERE id = ?",
+                (thread_id,),
+            )
+            if (await cur.fetchone()) is None:
+                return False
+            await conn.execute(
+                "DELETE FROM chat_messages WHERE session_id = ?",
+                (thread_id,),
+            )
+            await conn.execute(
+                "DELETE FROM chat_threads WHERE id = ?",
+                (thread_id,),
+            )
         return True
 
     # --- Chat Messages ---
@@ -1175,38 +1249,6 @@ class Database:
         rounded_cost = round(float(cost_usd or 0.0), 6)
         usage_dict = usage or {}
         fallback_title = "Daily Check-ins" if session_id == "default" else f"Thread {session_id[:8]}"
-        await self.conn.execute(
-            """
-            INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
-            VALUES (?, ?, 0, ?, ?)
-            """,
-            (session_id, fallback_title, now, now),
-        )
-        cur = await self.conn.execute(
-            """
-            INSERT INTO chat_messages (
-                session_id, role, content, model_used, tool_calls_json,
-                workout_ids_json, cost_usd, usage_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session_id,
-                role,
-                content,
-                model_used,
-                json.dumps(tool_calls or [], default=str),
-                json.dumps(workout_ids or [], default=str),
-                rounded_cost,
-                json.dumps(usage_dict, default=str),
-                now,
-            ),
-        )
-        await self.conn.execute(
-            "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
-            (now, session_id),
-        )
-
-        # Persist spend/token usage to append-only ledger so clearing or deleting threads never erases totals
         inp_tok = int(usage_dict.get("input_tokens") or 0)
         out_tok = int(usage_dict.get("output_tokens") or 0)
         cache_r_tok = int(
@@ -1219,31 +1261,64 @@ class Database:
             or usage_dict.get("cache_creation_tokens")
             or 0
         )
-        if rounded_cost > 0 or (inp_tok + out_tok + cache_r_tok + cache_c_tok) > 0:
-            await self.conn.execute(
+        async with self.transaction() as conn:
+            await conn.execute(
                 """
-                INSERT INTO api_spend_log (
-                    session_id, model_used, cost_usd,
-                    input_tokens, output_tokens,
-                    cache_read_tokens, cache_creation_tokens,
-                    created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO chat_threads (id, title, archived, created_at, updated_at)
+                VALUES (?, ?, 0, ?, ?)
+                """,
+                (session_id, fallback_title, now, now),
+            )
+            cur = await conn.execute(
+                """
+                INSERT INTO chat_messages (
+                    session_id, role, content, model_used, tool_calls_json,
+                    workout_ids_json, cost_usd, usage_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
+                    role,
+                    content,
                     model_used,
+                    json.dumps(tool_calls or [], default=str),
+                    json.dumps(workout_ids or [], default=str),
                     rounded_cost,
-                    inp_tok,
-                    out_tok,
-                    cache_r_tok,
-                    cache_c_tok,
+                    json.dumps(usage_dict, default=str),
                     now,
                 ),
             )
+            msg_id = cur.lastrowid
+            await conn.execute(
+                "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
 
-        await self.conn.commit()
+            # Persist spend/token usage to append-only ledger so clearing or deleting threads never erases totals
+            if rounded_cost > 0 or (inp_tok + out_tok + cache_r_tok + cache_c_tok) > 0:
+                await conn.execute(
+                    """
+                    INSERT INTO api_spend_log (
+                        session_id, model_used, cost_usd,
+                        input_tokens, output_tokens,
+                        cache_read_tokens, cache_creation_tokens,
+                        created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        model_used,
+                        rounded_cost,
+                        inp_tok,
+                        out_tok,
+                        cache_r_tok,
+                        cache_c_tok,
+                        now,
+                    ),
+                )
+
         return {
-            "id": cur.lastrowid,
+            "id": msg_id,
             "session_id": session_id,
             "role": role,
             "content": content,
@@ -1292,15 +1367,15 @@ class Database:
 
     async def clear_chat_messages(self, session_id: str = "default") -> None:
         now = utc_now_iso()
-        await self.conn.execute(
-            "DELETE FROM chat_messages WHERE session_id = ?",
-            (session_id,),
-        )
-        await self.conn.execute(
-            "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
-            (now, session_id),
-        )
-        await self.conn.commit()
+        async with self.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM chat_messages WHERE session_id = ?",
+                (session_id,),
+            )
+            await conn.execute(
+                "UPDATE chat_threads SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
 
     # --- Append-only Claude API Spend Ledger ---
 
