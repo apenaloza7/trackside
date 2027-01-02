@@ -450,6 +450,7 @@ class Database:
         limit: int = 20,
         *,
         running_only: bool = False,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         where_clause = f"WHERE {RUNNING_SPORT_SQL_CLAUSE}" if running_only else ""
         cur = await self.conn.execute(
@@ -459,12 +460,20 @@ class Database:
             FROM activities
             {where_clause}
             ORDER BY date DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
-            (limit,),
+            (limit, max(0, offset)),
         )
         rows = await cur.fetchall()
         return [dict(r) for r in rows]
+
+    async def count_activities(self, *, running_only: bool = False) -> int:
+        where_clause = f"WHERE {RUNNING_SPORT_SQL_CLAUSE}" if running_only else ""
+        cur = await self.conn.execute(
+            f"SELECT COUNT(*) FROM activities {where_clause}"
+        )
+        row = await cur.fetchone()
+        return int(row[0]) if row else 0
 
     async def list_activities_since(
         self,
@@ -874,6 +883,45 @@ class Database:
             "SELECT * FROM workouts ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
+        out: list[dict[str, Any]] = []
+        for row in await cur.fetchall():
+            d = dict(row)
+            d["payload"] = json.loads(d.pop("payload_json") or "{}")
+            out.append(d)
+        return out
+
+    async def list_upcoming_workouts(
+        self,
+        start_date: str,
+        *,
+        end_date: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        if end_date:
+            cur = await self.conn.execute(
+                """
+                SELECT * FROM workouts
+                WHERE status = 'pushed'
+                  AND scheduled_date IS NOT NULL
+                  AND substr(scheduled_date, 1, 10) >= ?
+                  AND substr(scheduled_date, 1, 10) <= ?
+                ORDER BY substr(scheduled_date, 1, 10) ASC, updated_at DESC
+                LIMIT ?
+                """,
+                (start_date[:10], end_date[:10], limit),
+            )
+        else:
+            cur = await self.conn.execute(
+                """
+                SELECT * FROM workouts
+                WHERE status = 'pushed'
+                  AND scheduled_date IS NOT NULL
+                  AND substr(scheduled_date, 1, 10) >= ?
+                ORDER BY substr(scheduled_date, 1, 10) ASC, updated_at DESC
+                LIMIT ?
+                """,
+                (start_date[:10], limit),
+            )
         out: list[dict[str, Any]] = []
         for row in await cur.fetchall():
             d = dict(row)

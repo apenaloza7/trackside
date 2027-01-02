@@ -127,6 +127,35 @@ export interface HealthBaselines {
   sleep_seconds: SleepBaseline | null;
   hrv: NumericBaseline | null;
   body_battery: NumericBaseline | null;
+  resting_hr?: NumericBaseline | null;
+}
+
+export interface TrainingStatusSummary {
+  vo2_max: number | null;
+  status: string | null;
+  load_focus: string | null;
+  acute_load: number | null;
+  chronic_load: number | null;
+  load_ratio: number | null;
+  acwr_status: string | null;
+  updated_at?: string | null;
+}
+
+export type RacePredictions = Partial<Record<"5K" | "10K" | "HM" | "M", string>>;
+
+export interface FitnessSummary {
+  training_status: TrainingStatusSummary | null;
+  race_predictions: RacePredictions | null;
+  race_predictions_updated_at?: string | null;
+}
+
+export interface ActivitiesPageResponse {
+  activities: Activity[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  sport: "runs" | "all";
 }
 
 export interface DashboardData {
@@ -140,6 +169,11 @@ export interface DashboardData {
     duration_s: number;
   };
   activities: Activity[];
+  activities_total?: number;
+  activities_has_more?: boolean;
+  all_activities_total?: number;
+  upcoming_workouts?: WorkoutItem[];
+  fitness?: FitnessSummary | null;
   pending_workout_count: number;
   last_sync: SyncRun | null;
   sync_running: boolean;
@@ -401,6 +435,19 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function fetchDashboard(): Promise<DashboardData> {
   return apiJson<DashboardData>("/api/dashboard");
+}
+
+export function fetchActivities(
+  sport: "runs" | "all" = "runs",
+  offset = 0,
+  limit = 15
+): Promise<ActivitiesPageResponse> {
+  const params = new URLSearchParams({
+    sport,
+    offset: String(Math.max(0, offset)),
+    limit: String(limit),
+  });
+  return apiJson<ActivitiesPageResponse>(`/api/activities?${params.toString()}`);
 }
 
 export function fetchActivityDetails(

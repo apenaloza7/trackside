@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from backend.metrics import parse_race_predictions, parse_training_status
 from backend.sync import SyncInProgressError
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ def _compute_health_baselines(
             "sleep_seconds": None,
             "hrv": None,
             "body_battery": None,
+            "resting_hr": None,
         }
 
     latest_date = latest_health.get("date")
@@ -116,12 +118,24 @@ def _compute_health_baselines(
             "sample_days": len(bat_vals),
         }
 
+    rhr_baseline: dict[str, Any] | None = None
+    latest_rhr = latest_health.get("resting_hr")
+    rhr_vals = numeric_values("resting_hr")
+    if latest_rhr is not None and len(rhr_vals) >= min_samples:
+        avg_rhr = sum(rhr_vals) / len(rhr_vals)
+        rhr_baseline = {
+            "avg": round(avg_rhr, 1),
+            "delta": int(round(float(latest_rhr) - avg_rhr)),
+            "sample_days": len(rhr_vals),
+        }
+
     return {
         "window_days": len(pool),
         "readiness": readiness_baseline,
         "sleep_seconds": sleep_baseline,
         "hrv": hrv_baseline,
         "body_battery": battery_baseline,
+        "resting_hr": rhr_baseline,
     }
 
 
@@ -159,14 +173,39 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
 
     tz = ZoneInfo(settings.tz)
     today = datetime.now(tz).date()
+    today_iso = today.isoformat()
+    upcoming_end_iso = (today + timedelta(days=7)).isoformat()
     day_keys = [(today - timedelta(days=offset)).isoformat() for offset in range(6, -1, -1)]
 
-    recent_runs = await db.list_activities(limit=15, running_only=True)
+    initial_limit = 15
+    recent_runs = await db.list_activities(limit=initial_limit, running_only=True)
+    runs_total = await db.count_activities(running_only=True)
+    all_activities_total = await db.count_activities(running_only=False)
     week_runs = await db.list_activities_since(day_keys[0], limit=200, running_only=True)
     health_days = await db.list_daily_health(limit=14)
     latest_sync = await db.latest_sync_run()
     workouts = await db.list_workouts(limit=20)
     pending_drafts = [w for w in workouts if w["status"] == "draft"]
+    upcoming_workouts = await db.list_upcoming_workouts(
+        today_iso,
+        end_date=upcoming_end_iso,
+        limit=5,
+    )
+    athlete_metrics = await db.list_athlete_metrics()
+
+    ts_entry = athlete_metrics.get("training_status")
+    rp_entry = athlete_metrics.get("race_predictions")
+    parsed_ts = parse_training_status(ts_entry["payload"]) if ts_entry else None
+    if parsed_ts is not None and ts_entry:
+        parsed_ts["updated_at"] = ts_entry.get("updated_at")
+    parsed_rp = parse_race_predictions(rp_entry["payload"]) if rp_entry else None
+    fitness: dict[str, Any] | None = None
+    if parsed_ts or parsed_rp:
+        fitness = {
+            "training_status": parsed_ts,
+            "race_predictions": parsed_rp,
+            "race_predictions_updated_at": rp_entry.get("updated_at") if rp_entry and parsed_rp else None,
+        }
 
     # Compute exact 7-calendar-day daily running volume (today - 6 .. today)
     volume_by_day: dict[str, dict[str, Any]] = {
@@ -214,7 +253,14 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
         for h in health_days
         if any(
             h.get(k) is not None
-            for k in ("readiness_score", "sleep_score", "hrv", "body_battery")
+            for k in (
+                "readiness_score",
+                "sleep_score",
+                "sleep_seconds",
+                "hrv",
+                "body_battery",
+                "resting_hr",
+            )
         )
     ]
     trend_source = populated_days[:7] if populated_days else health_days[:7]
@@ -232,6 +278,11 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
             "duration_s": round(week_duration_s, 1),
         },
         "activities": recent_runs,
+        "activities_total": runs_total,
+        "activities_has_more": len(recent_runs) < runs_total,
+        "all_activities_total": all_activities_total,
+        "upcoming_workouts": upcoming_workouts,
+        "fitness": fitness,
         "pending_workout_count": len(pending_drafts),
         "last_sync": latest_sync,
         "sync_running": sync_service.is_running,
@@ -239,6 +290,27 @@ async def get_dashboard(request: Request) -> dict[str, Any]:
         "has_anthropic_key": settings.has_anthropic_key,
         "mcp_connected": mcp.connected,
         "mcp_tool_count": len(mcp.tools),
+    }
+
+
+@router.get("/activities")
+async def list_activities_endpoint(
+    request: Request,
+    sport: Literal["runs", "all"] = Query(default="runs"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=15, ge=1, le=50),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    running_only = sport == "runs"
+    items = await db.list_activities(limit=limit, running_only=running_only, offset=offset)
+    total = await db.count_activities(running_only=running_only)
+    return {
+        "activities": items,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(items)) < total,
+        "sport": sport,
     }
 
 

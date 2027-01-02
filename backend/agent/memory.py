@@ -11,6 +11,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from backend.activities import is_running_sport
 from backend.config import Settings
 from backend.db import Database
+from backend.metrics import (
+    format_race_predictions_line as _format_race_predictions_line,
+    format_race_time as _fmt_race_time,
+    format_training_status_line as _format_training_status_line,
+)
 
 MAX_MEMORY_CHARS = 6000
 _METERS_PER_MILE = 1609.344
@@ -284,20 +289,6 @@ def _fmt_pace_mi(distance_m: float | None, duration_s: float | None) -> str | No
     return f"{mins}:{secs:02d}/mi"
 
 
-def _fmt_race_time(seconds: Any) -> str | None:
-    try:
-        total = int(round(float(seconds)))
-    except (TypeError, ValueError):
-        return None
-    if total <= 0 or total > 86400:
-        return None
-    hrs, rem = divmod(total, 3600)
-    mins, secs = divmod(rem, 60)
-    if hrs > 0:
-        return f"{hrs}:{mins:02d}:{secs:02d}"
-    return f"{mins}:{secs:02d}"
-
-
 def _avg(vals: list[float]) -> float | None:
     return (sum(vals) / len(vals)) if vals else None
 
@@ -313,138 +304,6 @@ def _short_sport_tag(sport_type: str) -> str:
             return "trail"
         return "road"
     return low.replace("_", " ")
-
-
-def _format_race_predictions_line(payload: Any) -> str | None:
-    if not isinstance(payload, dict):
-        return None
-    # Support flat or nested Garmin race prediction shapes (including curated garmin_mcp dicts)
-    source = payload
-    for key in ("racePredictions", "predictions", "data"):
-        if isinstance(payload.get(key), dict):
-            source = payload[key]
-            break
-
-    pairs: list[tuple[str, tuple[str, ...]]] = [
-        ("5K", ("5K", "5k", "time5K", "time_5k", "fiveK", "raceTime5K")),
-        ("10K", ("10K", "10k", "time10K", "time_10k", "tenK", "raceTime10K")),
-        ("HM", ("half_marathon", "halfMarathon", "timeHalfMarathon", "time_half_marathon", "HM")),
-        ("M", ("marathon", "timeMarathon", "time_marathon", "M")),
-    ]
-    found: list[str] = []
-    for label, keys in pairs:
-        val: Any = None
-        for k in keys:
-            if source.get(k) is not None:
-                val = source[k]
-                break
-        if isinstance(val, dict):
-            val = val.get("time") or val.get("time_seconds") or val.get("seconds")
-        if isinstance(val, str) and ":" in val:
-            found.append(f"{label} {val.strip()}")
-        else:
-            fmt = _fmt_race_time(val)
-            if fmt:
-                found.append(f"{label} {fmt}")
-
-    if not found:
-        return None
-    return "Race predictions: " + ", ".join(found)
-
-
-def _format_training_status_line(payload: Any) -> str | None:
-    if not isinstance(payload, dict):
-        return None
-
-    parts: list[str] = []
-
-    # VO2 Max (prefer precise value when present across curated garmin_mcp & raw DTO shapes)
-    vo2: Any = (
-        payload.get("vo2_max_precise")
-        or payload.get("vo2MaxPreciseValue")
-        or payload.get("vo2_max")
-        or payload.get("vo2Max")
-        or payload.get("vo2MaxValue")
-    )
-    if vo2 is None:
-        most_recent_vo2 = payload.get("mostRecentVO2Max")
-        if isinstance(most_recent_vo2, dict):
-            generic = most_recent_vo2.get("generic")
-            if isinstance(generic, dict):
-                vo2 = generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue")
-            if vo2 is None:
-                vo2 = most_recent_vo2.get("vo2MaxValue") or most_recent_vo2.get("vo2_max")
-    if vo2 is not None:
-        try:
-            parts.append(f"VO2 max {float(vo2):.1f}")
-        except (TypeError, ValueError):
-            parts.append(f"VO2 max {vo2}")
-
-    # Training status phrase & acute/chronic load
-    status_phrase: Any = payload.get("training_status_feedback") or payload.get("trainingStatusFeedbackPhrase")
-    load_focus: Any = payload.get("training_balance_feedback") or payload.get("trainingBalanceFeedbackPhrase")
-    acute_load: Any = payload.get("acute_load") or payload.get("dailyTrainingLoadAcute")
-    chronic_load: Any = payload.get("chronic_load") or payload.get("dailyTrainingLoadChronic")
-    load_ratio: Any = payload.get("load_ratio")
-    acwr_status: Any = payload.get("acwr_status")
-
-    status_obj = payload.get("mostRecentTrainingStatus")
-    if isinstance(status_obj, dict):
-        latest_map = status_obj.get("latestTrainingStatusData")
-        if isinstance(latest_map, dict) and latest_map:
-            first_entry = next((v for v in latest_map.values() if isinstance(v, dict)), None)
-            if isinstance(first_entry, dict):
-                status_phrase = status_phrase or (
-                    first_entry.get("trainingStatusFeedbackPhrase")
-                    or first_entry.get("trainingStatus")
-                )
-                acute_dto = first_entry.get("acuteTrainingLoadDTO")
-                if isinstance(acute_dto, dict):
-                    acute_load = acute_load if acute_load is not None else acute_dto.get("dailyTrainingLoadAcute")
-                    chronic_load = chronic_load if chronic_load is not None else acute_dto.get("dailyTrainingLoadChronic")
-
-    if status_phrase is None:
-        fallback_status = (
-            payload.get("training_status")
-            or payload.get("trainingStatus")
-            or payload.get("status")
-        )
-        # Avoid printing bare integer enum codes if no readable phrase exists
-        if isinstance(fallback_status, str) and fallback_status.strip():
-            status_phrase = fallback_status
-
-    if status_phrase:
-        clean_phrase = str(status_phrase).replace("_", " ").strip()
-        parts.append(f"Status: {clean_phrase}")
-
-    if not load_focus:
-        load_obj = payload.get("mostRecentTrainingLoadBalance")
-        if isinstance(load_obj, dict):
-            metrics_map = load_obj.get("metricsTrainingLoadBalanceDTOMap")
-            if isinstance(metrics_map, dict) and metrics_map:
-                first_lb = next((v for v in metrics_map.values() if isinstance(v, dict)), None)
-                if isinstance(first_lb, dict):
-                    load_focus = first_lb.get("trainingBalanceFeedbackPhrase")
-    if load_focus:
-        parts.append(f"Load focus: {str(load_focus).replace('_', ' ').strip()}")
-
-    if acute_load is not None and chronic_load is not None:
-        try:
-            load_str = f"Load {int(round(float(acute_load)))}/{int(round(float(chronic_load)))}"
-            extra_bits: list[str] = []
-            if load_ratio is not None:
-                extra_bits.append(f"ratio {float(load_ratio):.2f}")
-            if acwr_status:
-                extra_bits.append(str(acwr_status).replace("_", " ").strip())
-            if extra_bits:
-                load_str += f" ({', '.join(extra_bits)})"
-            else:
-                load_str += " (acute/chronic)"
-            parts.append(load_str)
-        except (TypeError, ValueError):
-            pass
-
-    return " · ".join(parts) if parts else None
 
 
 async def build_training_digest(db: Database, settings: Settings) -> dict[str, Any]:
